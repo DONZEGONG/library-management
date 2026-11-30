@@ -77,6 +77,14 @@ class Settings:
     # Vercel cron calls /cron/daily-job with "Authorization: Bearer <CRON_SECRET>".
     cron_secret: str = os.environ.get("CRON_SECRET", "")
 
+    # Voice Add read-back. With GEMINI_API_KEY set, the assistant speaks with a
+    # Gemini voice; without it (or if Gemini fails) the browser's voice is used.
+    gemini_api_key: str = os.environ.get("GEMINI_API_KEY", "").strip()
+    gemini_tts_model: str = os.environ.get("GEMINI_TTS_MODEL", "gemini-3.8-flash-tts").strip()
+    gemini_voice: str = os.environ.get("GEMINI_VOICE", "Sulafat").strip()
+    gemini_voice_style: str = os.environ.get(
+        "GEMINI_VOICE_STYLE", "clear, warm and unhurried, like a friendly school librarian").strip()
+
     backup_dir: str = os.environ.get("BACKUP_DIR", str(BASE_DIR / "backups"))
     knowledge_dir: Path = field(default=BASE_DIR / "library_agent" / "knowledge")
 

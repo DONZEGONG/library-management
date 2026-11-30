@@ -64,6 +64,10 @@ Signed in as the librarian, the menu has **Add books**, **Students** and **Activ
 - Each physical copy is still one row in the register (B-346, B-346-2, ...); raising a title's copy count adds
   rows, lowering it removes copies that are on the shelf.
 - Voice uses the browser's own speech recognition (Chrome or Edge), English for now, with no AI key or cost.
+- Optional Gemini voice: put `GEMINI_API_KEY=...` in `settings.env` (and in Vercel's environment variables) and the
+  assistant reads back with a natural Gemini voice. Listening still uses the browser. Without the key, or if Gemini
+  fails, the browser's own voice is used. Tune with `GEMINI_VOICE` (default `Sulafat`), `GEMINI_TTS_MODEL`
+  (default `gemini-3.8-flash-tts`) and `GEMINI_VOICE_STYLE`.
   Missing ISBN, publisher and year are looked up on Open Library (only the book title or ISBN is sent).
 - **Students**: add one, upload many (CSV/Excel), remove or restore. Removing is blocked while the student has
   books out or unpaid fines; otherwise they become Inactive, keep their history, and can't borrow.

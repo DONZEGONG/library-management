@@ -366,11 +366,37 @@ function talk(who, text) {
 }
 function state(text) { $("voice-state").textContent = text; }
 
-function say(text) {
-  talk("AI", text);
+// Gemini speaks when the server has a key; otherwise (or if it fails) the browser's voice does.
+const GEMINI = {{ 'true' if gemini_voice else 'false' }};
+let player = null, geminiOk = GEMINI;
+function stopSpeaking() {
+  if (player) { try { player.pause(); } catch (e) {} if (player.onended) player.onended(); player = null; }
+  if (synth) synth.cancel();
+}
+async function geminiSay(text) {
+  if (!geminiOk) return false;
+  let blob;
+  try {
+    const r = await fetch("/api/voice/say", {method: "POST", headers: {"Content-Type": "application/json"},
+                                             body: JSON.stringify({text})});
+    if (r.status !== 200) { if (r.status === 204) geminiOk = false; return false; }
+    blob = await r.blob();
+  } catch (e) { return false; }
+  if (!voiceOn) return true;
+  const url = URL.createObjectURL(blob);
+  return new Promise(done => {
+    const a = new Audio(url);
+    let finished = false;
+    const end = (ok) => { if (!finished) { finished = true; URL.revokeObjectURL(url); if (player === a) player = null; done(ok); } };
+    a.onended = () => end(true); a.onerror = () => end(false);
+    player = a;
+    a.play().catch(() => end(false));
+    setTimeout(() => end(true), 8000 + text.length * 150);   // never hang the conversation
+  });
+}
+function browserSay(text) {
   return new Promise(done => {
     if (!synth) return done();
-    stopListening();
     let finished = false;
     const end = () => { if (!finished) { finished = true; done(); } };
     const u = new SpeechSynthesisUtterance(text);
@@ -378,6 +404,12 @@ function say(text) {
     synth.cancel(); synth.speak(u);
     setTimeout(end, 1500 + text.length * 85);   // some browsers never fire onend
   });
+}
+async function say(text) {
+  talk("AI", text);
+  stopListening(); stopSpeaking();
+  if (await geminiSay(text)) return;
+  await browserSay(text);
 }
 function stopListening() { if (rec) { try { rec.abort(); } catch (e) {} rec = null; } }
 function deliver(heard) {
@@ -614,7 +646,7 @@ function startVoice(first) {
   voiceLoop(first);
 }
 function stopVoice() {
-  voiceOn = false; stopListening(); if (synth) synth.cancel();
+  voiceOn = false; stopListening(); stopSpeaking();
   if (waiter) { const w = waiter; waiter = null; w({text: "", confidence: 0}); }
   $("voice-btn").textContent = "Start listening"; $("voice-btn").classList.remove("on");
   state(rows.length ? "Stopped. The list below is kept as a draft until you save it." : "Stopped.");

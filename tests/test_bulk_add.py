@@ -282,3 +282,48 @@ def test_web_edit_student(web):
     assert "Saved changes for S-001" in r.text
     web.post("/login", data={"email": "mem@s.example"})
     assert web.get("/students/S-001/edit").status_code == 403
+
+
+# ------------------------------------------------------------ Gemini voice read-back
+
+def test_voice_say_without_key_falls_back(web, monkeypatch):
+    web.post("/login", data={"email": "lib@s.example"})
+    from library_agent.config import settings
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    assert web.post("/api/voice/say", json={"text": "Hello"}).status_code == 204
+    assert "const GEMINI = false" in web.get("/books/add").text
+
+
+def test_voice_say_with_gemini(web, monkeypatch):
+    web.post("/login", data={"email": "lib@s.example"})
+    import base64
+    from library_agent import voice
+    from library_agent.config import settings
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    voice._CACHE.clear()
+    calls = []
+
+    def fake_post(text):
+        calls.append(text)
+        return {"candidates": [{"content": {"parts": [{"inlineData": {"data": base64.b64encode(b"RIFFwav").decode()}}]}}]}
+    monkeypatch.setattr(voice, "_post", fake_post)
+    r = web.post("/api/voice/say", json={"text": "Saved.  Anything else?"})
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/wav" and r.content == b"RIFFwav"
+    web.post("/api/voice/say", json={"text": "Saved. Anything else?"})
+    assert calls == ["Saved. Anything else?"]          # second time comes from the cache
+    assert "const GEMINI = true" in web.get("/books/add").text
+    body = voice.request_body("Hi")
+    assert body["generationConfig"]["responseModalities"] == ["AUDIO"]
+
+
+def test_voice_say_gemini_failure_is_503(web, monkeypatch):
+    web.post("/login", data={"email": "lib@s.example"})
+    from library_agent import voice
+    from library_agent.config import settings
+    monkeypatch.setattr(settings, "gemini_api_key", "test-key")
+    voice._CACHE.clear()
+
+    def boom(text):
+        raise RuntimeError("quota")
+    monkeypatch.setattr(voice, "_post", boom)
+    assert web.post("/api/voice/say", json={"text": "Hello"}).status_code == 503
