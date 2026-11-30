@@ -366,11 +366,37 @@ function talk(who, text) {
 }
 function state(text) { $("voice-state").textContent = text; }
 
-function say(text) {
-  talk("AI", text);
+// Gemini speaks when the server has a key; otherwise (or if it fails) the browser's voice does.
+const GEMINI = {{ 'true' if gemini_voice else 'false' }};
+let player = null, geminiOk = GEMINI;
+function stopSpeaking() {
+  if (player) { try { player.pause(); } catch (e) {} if (player.onended) player.onended(); player = null; }
+  if (synth) synth.cancel();
+}
+async function geminiSay(text) {
+  if (!geminiOk) return false;
+  let blob;
+  try {
+    const r = await fetch("/api/voice/say", {method: "POST", headers: {"Content-Type": "application/json"},
+                                             body: JSON.stringify({text})});
+    if (r.status !== 200) { if (r.status === 204) geminiOk = false; return false; }
+    blob = await r.blob();
+  } catch (e) { return false; }
+  if (!voiceOn) return true;
+  const url = URL.createObjectURL(blob);
+  return new Promise(done => {
+    const a = new Audio(url);
+    let finished = false;
+    const end = (ok) => { if (!finished) { finished = true; URL.revokeObjectURL(url); if (player === a) player = null; done(ok); } };
+    a.onended = () => end(true); a.onerror = () => end(false);
+    player = a;
+    a.play().catch(() => end(false));
+    setTimeout(() => end(true), 8000 + text.length * 150);   // never hang the conversation
+  });
+}
+function browserSay(text) {
   return new Promise(done => {
     if (!synth) return done();
-    stopListening();
     let finished = false;
     const end = () => { if (!finished) { finished = true; done(); } };
     const u = new SpeechSynthesisUtterance(text);
@@ -379,6 +405,12 @@ function say(text) {
     setTimeout(end, 1500 + text.length * 85);   // some browsers never fire onend
   });
 }
+async function say(text) {
+  talk("AI", text);
+  stopListening(); stopSpeaking();
+  if (await geminiSay(text)) return;
+  await browserSay(text);
+}
 function stopListening() { if (rec) { try { rec.abort(); } catch (e) {} rec = null; } }
 function deliver(heard) {
   if (!waiter) return;
@@ -386,19 +418,44 @@ function deliver(heard) {
   talk("Me", heard.text);
   w(heard);
 }
+// Keep listening through short pauses and take the sentence only after ~1.6 s of
+// silence, so "Wings of Fire ... by Abdul Kalam ... 3 copies" arrives in one piece.
+const PAUSE_MS = 1600;
 function listen() {
   if (!SR || !voiceOn || !waiter) return;
   rec = new SR();
-  rec.lang = "en-IN"; rec.interimResults = false; rec.continuous = false; rec.maxAlternatives = 1;
-  let got = false;
-  rec.onresult = (e) => { got = true; restarts = 0; const alt = e.results[0][0]; deliver({text: alt.transcript, confidence: alt.confidence || 0}); };
+  rec.lang = "en-IN"; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+  const me = rec;
+  let finals = [], confs = [], interim = "", timer = null, got = false;
+  const finish = () => {
+    clearTimeout(timer);
+    const text = (finals.join(" ") + " " + interim).replace(/\s+/g, " ").trim();
+    if (!text || rec !== me) return;
+    got = true; restarts = 0;
+    const confidence = confs.length ? Math.min(...confs) : 0;   // 0 = unknown, no "Did you say" check
+    deliver({text, confidence});
+  };
+  rec.onresult = (e) => {
+    interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const alt = e.results[i][0];
+      if (e.results[i].isFinal) { finals.push(alt.transcript.trim()); if (alt.confidence) confs.push(alt.confidence); }
+      else interim += alt.transcript;
+    }
+    state("Listening... " + (finals.join(" ") + " " + interim).trim());
+    clearTimeout(timer); timer = setTimeout(finish, PAUSE_MS);
+  };
   rec.onerror = (e) => {
     if (e.error === "network") { offline(); }
     else if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       state("The microphone is blocked. Allow it in the address bar, or type in the box below.");
     }
   };
-  rec.onend = () => { if (!got && waiter && voiceOn && restarts++ < 40) setTimeout(listen, 250); };
+  rec.onend = () => {
+    if (rec !== me) return;
+    if (!got && (finals.length || interim)) { finish(); return; }   // Chrome stopped by itself mid-sentence
+    if (!got && waiter && voiceOn && restarts++ < 40) setTimeout(listen, 250);
+  };
   try { rec.start(); state("Listening..."); } catch (e) {}
 }
 function hear() {
@@ -614,7 +671,7 @@ function startVoice(first) {
   voiceLoop(first);
 }
 function stopVoice() {
-  voiceOn = false; stopListening(); if (synth) synth.cancel();
+  voiceOn = false; stopListening(); stopSpeaking();
   if (waiter) { const w = waiter; waiter = null; w({text: "", confidence: 0}); }
   $("voice-btn").textContent = "Start listening"; $("voice-btn").classList.remove("on");
   state(rows.length ? "Stopped. The list below is kept as a draft until you save it." : "Stopped.");

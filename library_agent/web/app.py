@@ -12,12 +12,12 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from .. import activity, approvals, catalogue, librarian, passwords, register, roster, uploads
+from .. import activity, approvals, catalogue, librarian, passwords, register, roster, uploads, voice
 from ..agent import LibraryAgent
 from ..config import settings
 from ..db import connect, init_db
@@ -575,7 +575,16 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
     @app.get("/books/add", response_class=HTMLResponse)
     def books_add_page(request: Request, user=Depends(librarian_only), conn=Depends(get_conn)):
         return page(request, "books_add.html", user, categories=register.categories(conn),
-                    max_rows=uploads.MAX_ROWS)
+                    max_rows=uploads.MAX_ROWS, gemini_voice=voice.enabled())
+
+    @app.post("/api/voice/say")
+    def voice_say(payload: dict = Body(...), user=Depends(librarian_only)):
+        if not voice.enabled():
+            return Response(status_code=204)   # no key: the page uses the browser's voice from now on
+        audio = voice.speak(str(payload.get("text") or ""))
+        if audio is None:
+            return Response(status_code=503)   # Gemini failed this time: browser voice for this sentence
+        return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     async def _read_upload(file: UploadFile, synonyms: dict) -> dict:
         data = await file.read()
