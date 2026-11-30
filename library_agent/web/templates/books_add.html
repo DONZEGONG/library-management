@@ -418,19 +418,44 @@ function deliver(heard) {
   talk("Me", heard.text);
   w(heard);
 }
+// Keep listening through short pauses and take the sentence only after ~1.6 s of
+// silence, so "Wings of Fire ... by Abdul Kalam ... 3 copies" arrives in one piece.
+const PAUSE_MS = 1600;
 function listen() {
   if (!SR || !voiceOn || !waiter) return;
   rec = new SR();
-  rec.lang = "en-IN"; rec.interimResults = false; rec.continuous = false; rec.maxAlternatives = 1;
-  let got = false;
-  rec.onresult = (e) => { got = true; restarts = 0; const alt = e.results[0][0]; deliver({text: alt.transcript, confidence: alt.confidence || 0}); };
+  rec.lang = "en-IN"; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+  const me = rec;
+  let finals = [], confs = [], interim = "", timer = null, got = false;
+  const finish = () => {
+    clearTimeout(timer);
+    const text = (finals.join(" ") + " " + interim).replace(/\s+/g, " ").trim();
+    if (!text || rec !== me) return;
+    got = true; restarts = 0;
+    const confidence = confs.length ? Math.min(...confs) : 0;   // 0 = unknown, no "Did you say" check
+    deliver({text, confidence});
+  };
+  rec.onresult = (e) => {
+    interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const alt = e.results[i][0];
+      if (e.results[i].isFinal) { finals.push(alt.transcript.trim()); if (alt.confidence) confs.push(alt.confidence); }
+      else interim += alt.transcript;
+    }
+    state("Listening... " + (finals.join(" ") + " " + interim).trim());
+    clearTimeout(timer); timer = setTimeout(finish, PAUSE_MS);
+  };
   rec.onerror = (e) => {
     if (e.error === "network") { offline(); }
     else if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       state("The microphone is blocked. Allow it in the address bar, or type in the box below.");
     }
   };
-  rec.onend = () => { if (!got && waiter && voiceOn && restarts++ < 40) setTimeout(listen, 250); };
+  rec.onend = () => {
+    if (rec !== me) return;
+    if (!got && (finals.length || interim)) { finish(); return; }   // Chrome stopped by itself mid-sentence
+    if (!got && waiter && voiceOn && restarts++ < 40) setTimeout(listen, 250);
+  };
   try { rec.start(); state("Listening..."); } catch (e) {}
 }
 function hear() {
