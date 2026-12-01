@@ -138,3 +138,56 @@ def test_desk_search_by_category(desk):
     r = desk.get("/desk", params={"q": "stories"})
     assert "Charlotte" in r.text and "Wings of Fire" not in r.text
     assert "Stories" in desk.get("/register").text
+
+
+def test_desk_book_links_open_entry_form(desk):
+    r = desk.get("/desk", params={"category": "Biography"})
+    assert 'href="/desk?q=&amp;category=Biography&amp;book=B-201#act"' in r.text
+    # An available book opens on Borrow with its ID already filled in.
+    r = desk.get("/desk", params={"category": "Biography", "book": "b-201"})
+    assert "Wings of Fire" in r.text  # the search results stay on screen
+    assert 'id="t-borrow" class="visually-hidden" checked' in r.text
+    assert 'id="b-book" name="book_id" required placeholder="B-101" value="B-201"' in r.text
+    assert 'aria-current="true"' in r.text
+    # A borrowed book opens on Return instead.
+    desk.post("/desk/borrow", data={"book_id": "B-201", "student": "S-001"})
+    desk.post("/approvals/1/approve")
+    r = desk.get("/desk", params={"book": "B-201"})
+    assert 'id="t-return" class="visually-hidden" checked' in r.text
+    assert 'id="r-book" name="book_id" required value="B-201"' in r.text
+    # An unknown ID is ignored.
+    r = desk.get("/desk", params={"book": "X-999"})
+    assert 'id="t-borrow" class="visually-hidden" checked' in r.text and 'value="X-999"' not in r.text
+
+
+def test_borrowed_on_a_date(desk):
+    from datetime import date, timedelta
+    today = date.today().isoformat()
+    r = desk.get("/borrowed")
+    assert r.status_code == 200 and f"Taken out on {today}" in r.text and "No books were taken out" in r.text
+    desk.post("/desk/borrow", data={"book_id": "B-101", "student": "S-001"})
+    assert "Charlotte" not in desk.get("/borrowed").text  # not listed until approved
+    desk.post("/approvals/1/approve")
+    desk.post("/desk/borrow", data={"book_id": "B-201", "student": "S-001"})
+    desk.post("/approvals/2/approve")
+    desk.post("/desk/return", data={"book_id": "B-201", "condition": "good"})
+    desk.post("/approvals/3/approve")
+
+    r = desk.get("/borrowed", params={"start": today, "end": today})
+    assert "Charlotte" in r.text and "Wings of Fire" in r.text and "Asha Rao" in r.text
+    assert "state-Returned" in r.text and "state-Out" in r.text
+    assert 'href="/desk?book=B-101#act"' in r.text
+    r = desk.get("/borrowed", params={"start": today, "show": "out"})
+    assert "Charlotte" in r.text and "Wings of Fire" not in r.text
+    # another day shows nothing; dates the wrong way round are swapped
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    assert "Charlotte" not in desk.get("/borrowed", params={"start": yesterday}).text
+    r = desk.get("/borrowed", params={"start": today, "end": yesterday})
+    assert f"Taken out from {yesterday} to {today}" in r.text and "Charlotte" in r.text
+    assert desk.get("/borrowed", params={"start": "not-a-date"}).status_code == 200
+
+    r = desk.get("/borrowed", params={"start": today, "download": "csv"})
+    assert r.headers["content-type"].startswith("text/csv")
+    assert f'borrowed-{today}.csv' in r.headers["content-disposition"]
+    lines = r.text.strip().splitlines()
+    assert lines[0].startswith("take_date,book_id") and len(lines) == 3

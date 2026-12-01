@@ -7,7 +7,7 @@ import json
 import secrets
 import smtplib
 import time
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -108,6 +108,8 @@ class LoginCodes:
 
 DESK_TOOLS = {"borrow": "save_borrowing_details", "return": "update_return_status",
               "renew": "renew_loan", "reserve": "reserve_book", "refer": "escalate_to_librarian"}
+# Which entry tab a clicked book opens on. Anything not listed opens on Borrow.
+DESK_TASK_FOR_STATUS = {"Borrowed": "return", "Overdue": "return", "Lost": "refer", "Damaged": "refer"}
 DESK_BOOK_LIMIT = 100  # enough to list the largest category (Stories) in full
 STUDENT_LABELS = {"student_id": "Student ID", "name": "Full name", "grade": "Class/Grade",
                   "section": "Section", "phone": "Phone", "email": "Email", "photo_url": "Photo link"}
@@ -424,9 +426,15 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
     # ------------------------------------------------------------ desk (no AI needed)
 
     @app.get("/desk", response_class=HTMLResponse)
-    def desk_page(request: Request, q: str = "", category: str = "",
+    def desk_page(request: Request, q: str = "", category: str = "", book: str = "",
                   user=Depends(current_user), conn=Depends(get_conn)):
         books = students = None
+        # Clicking a book in the results opens it in the entry form, on the tab
+        # that fits its status: borrow it if it is in, return it if it is out.
+        picked = register.get_book(conn, book.strip().upper()) if book.strip() else None
+        task = "borrow"
+        if picked is not None:
+            task = DESK_TASK_FOR_STATUS.get(picked["status"], "borrow")
         if q.strip() or category:
             books = register.find_books(conn, q, limit=DESK_BOOK_LIMIT + 1, category=category)
         if q.strip():
@@ -436,7 +444,7 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
         return page(request, "desk.html", user, q=q, category=category,
                     categories=register.categories(conn),
                     books=books[:DESK_BOOK_LIMIT] if more else books, more_books=more,
-                    students=students,
+                    students=students, picked=picked, task=task, desk_task_for=DESK_TASK_FOR_STATUS,
                     pending=len(approvals.list_pending(conn)), message=request.query_params.get("msg"))
 
     @app.post("/desk/{task}")
@@ -552,6 +560,58 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
         ).fetchall()
         return page(request, "register.html", user, totals=register.totals(conn), books=books,
                     overdue=register.overdue_books(conn))
+
+    # ------------------------------------------------------------ borrowed on a date
+
+    @app.get("/borrowed")
+    def borrowed_page(request: Request, start: str = "", end: str = "", show: str = "all",
+                      download: str = "", user=Depends(current_user), conn=Depends(get_conn)):
+        today = date.today()
+
+        def as_date(value: str, fallback: date) -> date:
+            try:
+                return date.fromisoformat(value.strip()[:10])
+            except ValueError:
+                return fallback
+
+        lo = as_date(start, today)
+        hi = as_date(end, lo)
+        if hi < lo:
+            lo, hi = hi, lo
+        today_s = today.isoformat()
+        rows = []
+        for r in register.borrowed_between(conn, lo.isoformat(), hi.isoformat()):
+            if r["return_date"]:
+                state = "Returned"
+            elif r["due_date"] < today_s:
+                state = "Overdue"
+            else:
+                state = "Out"
+            rows.append({**dict(r), "state": state})
+        counts = {s: sum(1 for r in rows if r["state"] == s) for s in ("Out", "Overdue", "Returned")}
+        if show == "out":
+            rows = [r for r in rows if r["state"] != "Returned"]
+        else:
+            show = "all"
+
+        if download:
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["take_date", "book_id", "book", "category", "student_id", "student", "grade",
+                        "due_date", "returned_on", "state"])
+            for r in rows:
+                w.writerow([r["take_date"][:10], r["book_id"], r["book_name"], r["category"], r["student_id"],
+                            r["student_name"], r["grade"], r["due_date"], (r["return_date"] or "")[:10],
+                            r["state"]])
+            name = f"borrowed-{lo.isoformat()}" + (f"-to-{hi.isoformat()}" if hi != lo else "") + ".csv"
+            return Response(buf.getvalue(), media_type="text/csv",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+        week_start = today - timedelta(days=today.weekday())
+        return page(request, "borrowed.html", user, rows=rows, counts=counts, show=show,
+                    start=lo.isoformat(), end=hi.isoformat(), today=today_s,
+                    yesterday=(today - timedelta(days=1)).isoformat(),
+                    week_start=week_start.isoformat(), month_start=today.replace(day=1).isoformat())
 
     # ------------------------------------------------------------ librarian tools (5.5)
 
