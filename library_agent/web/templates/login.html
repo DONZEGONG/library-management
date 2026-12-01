@@ -70,11 +70,11 @@
     </form>
     {% if shared_password %}
     <p class="muted">{% if members and not members[0].has_password %}No password has been made yet. Choose your
-      name and press Sign in with the password box empty to create it for everyone.{% else %}Forgot the
-      password? Ask the librarian to reset it.{% endif %}</p>
+      name and press Sign in with the password box empty to create it for everyone.{% else %}<a href="/login/forgot">Forgot
+      password?</a>{% endif %}</p>
     {% else %}
     <p class="muted">First time? Choose your name and press Sign in with the password box empty.
-      You will then create your password. Forgot it? Ask the librarian to reset it.</p>
+      You will then create your password. <a href="/login/forgot">Forgot password?</a></p>
     {% endif %}
     {% else %}
     <p>No committee members yet. Copy <code>members.example.csv</code> to <code>members.csv</code> and add names.</p>

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Forgot password{% endblock %}
+{% block content %}
+<h1>Forgot password</h1>
+<div class="card">
+  {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+  {% if not can_reset %}
+  <p>Ask the librarian to reset the password. They can clear it on the library computer, and then
+    you make a new one the next time you sign in.</p>
+  <p><a href="/login">Back to sign in</a></p>
+  {% else %}
+  <p>Type the library's <b>reset code</b> and choose a new password.
+    {% if shared_password %}<b>Everyone on the committee will then sign in with the new password.</b>{% endif %}
+    Don't know the reset code? Ask the librarian.</p>
+  {% from "_new_password.html" import new_password_fields with context %}
+  <form method="post" action="/login/forgot" class="stack">
+    <label for="member">Name</label>
+    <select id="member" name="member">
+      {% for m in members %}<option value="{{ loop.index0 }}" {% if selected == loop.index0 %}selected{% endif %}>{{ m.name }} ({{ m.role }})</option>{% endfor %}
+    </select>
+    <label for="reset_code">Reset code</label>
+    <input id="reset_code" name="reset_code" type="password" autocomplete="off" required autofocus>
+    {{ new_password_fields() }}
+    <div class="row"><button>Save new password and sign in</button> <a href="/login">Cancel</a></div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

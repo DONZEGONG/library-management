@@ -243,6 +243,55 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
                          if settings.shared_password else
                          "Your password is saved. Use it every time you sign in.")
 
+    RESET_KEY = "*reset-code*"
+
+    def forgot_page(request, **ctx):
+        return TEMPLATES.TemplateResponse(request, "forgot.html", {
+            "user": None, "members": member_list(settings.members_file),
+            "can_reset": bool(settings.reset_code), "min_length": passwords.MIN_LENGTH,
+            "shared_password": settings.shared_password,
+            "suggestions": passwords.suggestions(), **ctx})
+
+    @app.get("/login/forgot", response_class=HTMLResponse)
+    def forgot_form(request: Request):
+        if settings.auth_mode != "password":
+            raise HTTPException(404)
+        return forgot_page(request)
+
+    @app.post("/login/forgot", response_class=HTMLResponse)
+    def forgot(request: Request, member: str = Form(""), reset_code: str = Form(""),
+               new_password: str = Form(""), confirm_password: str = Form("")):
+        if settings.auth_mode != "password":
+            raise HTTPException(404)
+        if not settings.reset_code:
+            return forgot_page(request)
+        everyone = member_list(settings.members_file)
+        if not (member.isdigit() and int(member) < len(everyone)):
+            return forgot_page(request, error="Choose your name from the list.")
+        chosen, index = everyone[int(member)], int(member)
+        wait = attempts.locked(RESET_KEY)
+        if wait:
+            return forgot_page(request, selected=index,
+                               error=_wait_message(wait).replace("wrong passwords", "wrong reset codes"))
+        if not hmac.compare_digest(reset_code.strip().encode(), settings.reset_code.encode()):
+            attempts.failed(RESET_KEY)
+            return forgot_page(request, selected=index,
+                               error="That reset code is wrong. Ask the librarian for the code.")
+        attempts.succeeded(RESET_KEY)
+        error = passwords.problem(new_password, confirm_password)
+        if error:
+            return forgot_page(request, selected=index, error=error)
+        conn = connect(db_path)
+        try:
+            passwords.set_password(conn, chosen, new_password)
+        finally:
+            conn.close()
+        attempts.succeeded(passwords.key_for(chosen))  # lift any wrong-password lock
+        request.session["user"] = chosen
+        return _redirect("/desk", "The new password is saved. Tell the others the new one."
+                         if settings.shared_password else
+                         "Your new password is saved. Use it next time you sign in.")
+
     @app.get("/account/password", response_class=HTMLResponse)
     def change_password_form(request: Request, user=Depends(current_user)):
         if settings.auth_mode != "password":
