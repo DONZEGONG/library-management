@@ -68,6 +68,10 @@ class Settings:
     # With AUTH_MODE=password: "yes" gives every member one shared password,
     # "no" (default) gives each member their own.
     shared_password: bool = os.environ.get("SHARED_PASSWORD", "no").strip().lower() in ("1", "yes", "true")
+    # With AUTH_MODE=password: a secret code that lets someone who forgot the
+    # password set a new one from the "Forgot password?" page. Empty = that page
+    # only says to ask the librarian.
+    reset_code: str = os.environ.get("RESET_CODE", "").strip()
     auth_header: str = os.environ.get("AUTH_HEADER", "X-Forwarded-Email")
     session_secret: str = os.environ.get("SESSION_SECRET", "change-me")
     members_file: str = os.environ.get("MEMBERS_FILE", str(BASE_DIR / "members.csv"))

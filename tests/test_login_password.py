@@ -184,3 +184,42 @@ def test_reset_with_no_name_clears_the_shared_password(shared, capsys):
     assert "All passwords cleared" in capsys.readouterr().out
     web.get("/logout")
     assert "Create the library password" in web.post("/login/password", data={"member": "1"}).text
+
+
+def test_forgot_password_without_reset_code_says_ask_librarian(setup, monkeypatch):
+    web, _ = setup
+    monkeypatch.setattr(settings, "reset_code", "")
+    _create(web, "0", "river-mango-12")
+    web.get("/logout")
+    assert "/login/forgot" in web.get("/login").text
+    assert "Ask the librarian" in web.get("/login/forgot").text
+
+
+def test_forgot_password_with_reset_code_sets_new_password(setup, monkeypatch):
+    web, _ = setup
+    monkeypatch.setattr(settings, "reset_code", "secret-code-77")
+    _create(web, "0", "river-mango-12")
+    web.get("/logout")
+    form = {"member": "0", "reset_code": "wrong", "new_password": "lotus-cloud-55",
+            "confirm_password": "lotus-cloud-55"}
+    assert "reset code is wrong" in web.post("/login/forgot", data=form).text
+    assert web.get("/desk", follow_redirects=False).status_code == 303
+    form["reset_code"] = "secret-code-77"
+    assert web.post("/login/forgot", data=form, follow_redirects=False).status_code == 303
+    assert web.get("/desk").status_code == 200
+    web.get("/logout")
+    assert "wrong" in web.post("/login/password", data={"member": "0", "password": "river-mango-12"}).text
+    r = web.post("/login/password", data={"member": "0", "password": "lotus-cloud-55"},
+                 follow_redirects=False)
+    assert r.status_code == 303
+
+
+def test_forgot_password_locks_after_wrong_codes(setup, monkeypatch):
+    web, _ = setup
+    monkeypatch.setattr(settings, "reset_code", "secret-code-77")
+    form = {"member": "0", "reset_code": "nope", "new_password": "lotus-cloud-55",
+            "confirm_password": "lotus-cloud-55"}
+    for _ in range(5):
+        web.post("/login/forgot", data=form)
+    form["reset_code"] = "secret-code-77"
+    assert "wrong reset codes" in web.post("/login/forgot", data=form).text
