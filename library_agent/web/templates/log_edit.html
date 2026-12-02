@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Edit log entry{% endblock %}
+{% block content %}
+<h1>Edit {{ 'activity' if log == 'activity' else 'correction' }} log entry #{{ entry_id }}</h1>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="{{ back }}/{{ entry_id }}/edit" class="card">
+  <p class="muted">
+    {% if log == 'activity' %}{{ entry.created_at[:16] | replace('T', ' ') }} &middot; {{ entry.user_name }} &middot; {{ entry.action }} &middot; {{ entry.source }}
+    {% else %}{{ (entry.date or '')[:16] | replace('T', ' ') }} &middot; by {{ entry.corrected_by }}{% endif %}
+  </p>
+  {% for f, label in fields.items() %}
+  <p><label for="{{ f }}"><b>{{ label }}</b></label><br>
+    <textarea id="{{ f }}" name="{{ f }}" rows="3" style="width:100%">{{ entry[f] or '' }}</textarea></p>
+  {% endfor %}
+  <p class="row"><button>Save changes</button> <a href="{{ back }}">Cancel</a></p>
+</form>
+{% endblock %}

@@ -167,6 +167,20 @@ CREATE TABLE IF NOT EXISTS member_passwords (
     password_hash TEXT NOT NULL,
     set_at        TEXT NOT NULL
 );
+
+-- Librarian edits and deletions of activity and correction log entries.
+-- The log rows themselves are never changed; the pages show them with
+-- these changes applied, so the original text is always kept.
+CREATE TABLE IF NOT EXISTS log_changes (
+    change_id  INTEGER PRIMARY KEY AUTOINCREMENT,
+    log        TEXT NOT NULL,      -- activity or correction
+    entry_id   INTEGER NOT NULL,
+    action     TEXT NOT NULL,      -- edit or delete
+    new_values TEXT NOT NULL DEFAULT '{}',   -- JSON, for an edit
+    old_values TEXT NOT NULL DEFAULT '{}',   -- JSON, what it said before
+    changed_by TEXT NOT NULL,
+    changed_at TEXT NOT NULL
+);
 """
 
 # Same tables for PostgreSQL. Dates stay as ISO text so every query and
@@ -193,11 +207,11 @@ FOR EACH ROW EXECUTE FUNCTION correction_log_locked();
 # auto-numbered column. Used by backup, restore and the move to PostgreSQL.
 TABLES = ("books", "students", "loans", "reservations", "fines", "pending_actions",
           "human_decisions", "correction_log", "notifications", "tool_calls", "chat_sessions",
-          "member_passwords", "activity_log")
+          "member_passwords", "activity_log", "log_changes")
 AUTO_IDS = {"loans": "loan_id", "reservations": "reservation_id", "fines": "fine_id",
             "pending_actions": "action_id", "human_decisions": "decision_id",
             "correction_log": "correction_id", "notifications": "notification_id",
-            "tool_calls": "call_id", "activity_log": "activity_id"}
+            "tool_calls": "call_id", "activity_log": "activity_id", "log_changes": "change_id"}
 
 
 def now() -> str:

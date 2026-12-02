@@ -17,8 +17,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from .. import (activity, approvals, books as bookedit, catalogue, history, librarian, passwords, register, roster,
-               uploads, voice)
+from .. import (activity, approvals, books as bookedit, catalogue, history, librarian, logedit, passwords, register,
+               roster, uploads, voice)
 from ..agent import LibraryAgent
 from ..config import settings
 from ..db import connect, init_db
@@ -736,7 +736,8 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
     @app.get("/corrections", response_class=HTMLResponse)
     def corrections(request: Request, user=Depends(current_user), conn=Depends(get_conn)):
         rows = conn.execute("SELECT * FROM correction_log ORDER BY correction_id DESC").fetchall()
-        return page(request, "corrections.html", user, rows=rows)
+        return page(request, "corrections.html", user, rows=logedit.apply(conn, "correction", rows),
+                    message=request.query_params.get("msg"))
 
     # ------------------------------------------------------------ add books (MINI SPEC 3.1, 3.4, 3.5)
 
@@ -899,8 +900,47 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
     @app.get("/activity", response_class=HTMLResponse)
     def activity_page(request: Request, action: str = "", user=Depends(librarian_only), conn=Depends(get_conn)):
         action = action if action in activity.ACTIONS else ""
-        return page(request, "activity.html", user, rows=activity.recent(conn, action=action),
-                    action=action, actions=activity.ACTIONS)
+        return page(request, "activity.html", user, rows=logedit.apply(conn, "activity", activity.recent(conn, action=action)),
+                    action=action, actions=activity.ACTIONS, message=request.query_params.get("msg"))
+
+    # ------------------------------------------------------------ edit / delete log entries (librarian)
+
+    LOG_PAGES = {"activity": "/activity", "corrections": "/corrections"}
+    LOG_NAMES = {"activity": "activity", "corrections": "correction"}
+
+    def log_routes(which: str) -> None:
+        log, back = LOG_NAMES[which], LOG_PAGES[which]
+
+        def edit_page(request: Request, entry_id: int, user=Depends(librarian_only), conn=Depends(get_conn)):
+            try:
+                entry = logedit.get(conn, log, entry_id)
+            except logedit.LogEditError as e:
+                raise HTTPException(404, str(e)) from None
+            return page(request, "log_edit.html", user, which=which, log=log, entry=entry, entry_id=entry_id,
+                        fields=logedit.LOGS[log]["fields"], back=back, error=request.query_params.get("error"))
+
+        async def edit_save(request: Request, entry_id: int, user=Depends(librarian_only), conn=Depends(get_conn)):
+            form = await request.form()
+            try:
+                changed = logedit.edit(conn, log, entry_id,
+                                       {f: form.get(f, "") for f in logedit.LOGS[log]["fields"]}, user["name"])
+            except logedit.LogEditError as e:
+                return RedirectResponse(f"{back}/{entry_id}/edit?error={quote(str(e))}", 303)
+            return _redirect(back, f"Entry #{entry_id} saved." if changed else f"No changes to entry #{entry_id}.")
+
+        def delete(entry_id: int, user=Depends(librarian_only), conn=Depends(get_conn)):
+            try:
+                logedit.delete(conn, log, entry_id, user["name"])
+            except logedit.LogEditError as e:
+                return _redirect(back, str(e))
+            return _redirect(back, f"Entry #{entry_id} deleted.")
+
+        app.add_api_route(f"{back}/{{entry_id}}/edit", edit_page, methods=["GET"], response_class=HTMLResponse)
+        app.add_api_route(f"{back}/{{entry_id}}/edit", edit_save, methods=["POST"])
+        app.add_api_route(f"{back}/{{entry_id}}/delete", delete, methods=["POST"])
+
+    for which in LOG_PAGES:
+        log_routes(which)
 
     app.state.mailer = mailer
     return app
