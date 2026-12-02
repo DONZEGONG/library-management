@@ -165,3 +165,18 @@ def overdue_books(conn) -> list:
         " WHERE b.status = ? AND b.deleted_at IS NULL ORDER BY l.due_date",
         (OVERDUE,),
     ).fetchall()
+
+
+def borrowed_between(conn, start: str, end: str) -> list:
+    """Every book taken out from `start` to `end` (ISO dates, both included),
+    oldest first, with who has it and whether it has come back."""
+    return conn.execute(
+        "SELECT l.loan_id, l.take_date, l.due_date, l.return_date, l.renewals, l.approved_by,"
+        " b.book_id, b.name AS book_name, b.category, b.status,"
+        " s.student_id, s.name AS student_name, s.grade"
+        " FROM loans l JOIN books b ON b.book_id = l.book_id"
+        " JOIN students s ON s.student_id = l.student_id"
+        " WHERE l.deleted_at IS NULL AND l.take_date >= ? AND l.take_date <= ?"
+        " ORDER BY l.take_date, b.name, b.book_id",
+        (start, end + "T99"),  # also catches any take_date stored with a time
+    ).fetchall()

@@ -7,7 +7,7 @@ import json
 import secrets
 import smtplib
 import time
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from .. import activity, approvals, catalogue, librarian, passwords, register, roster, uploads, voice
+from .. import activity, approvals, catalogue, history, librarian, passwords, register, roster, uploads, voice
 from ..agent import LibraryAgent
 from ..config import settings
 from ..db import connect, init_db
@@ -108,6 +108,8 @@ class LoginCodes:
 
 DESK_TOOLS = {"borrow": "save_borrowing_details", "return": "update_return_status",
               "renew": "renew_loan", "reserve": "reserve_book", "refer": "escalate_to_librarian"}
+# Which entry tab a clicked book opens on. Anything not listed opens on Borrow.
+DESK_TASK_FOR_STATUS = {"Borrowed": "return", "Overdue": "return", "Lost": "refer", "Damaged": "refer"}
 DESK_BOOK_LIMIT = 100  # enough to list the largest category (Stories) in full
 STUDENT_LABELS = {"student_id": "Student ID", "name": "Full name", "grade": "Class/Grade",
                   "section": "Section", "phone": "Phone", "email": "Email", "photo_url": "Photo link"}
@@ -424,9 +426,15 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
     # ------------------------------------------------------------ desk (no AI needed)
 
     @app.get("/desk", response_class=HTMLResponse)
-    def desk_page(request: Request, q: str = "", category: str = "",
+    def desk_page(request: Request, q: str = "", category: str = "", book: str = "",
                   user=Depends(current_user), conn=Depends(get_conn)):
         books = students = None
+        # Clicking a book in the results opens it in the entry form, on the tab
+        # that fits its status: borrow it if it is in, return it if it is out.
+        picked = register.get_book(conn, book.strip().upper()) if book.strip() else None
+        task = "borrow"
+        if picked is not None:
+            task = DESK_TASK_FOR_STATUS.get(picked["status"], "borrow")
         if q.strip() or category:
             books = register.find_books(conn, q, limit=DESK_BOOK_LIMIT + 1, category=category)
         if q.strip():
@@ -436,7 +444,7 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
         return page(request, "desk.html", user, q=q, category=category,
                     categories=register.categories(conn),
                     books=books[:DESK_BOOK_LIMIT] if more else books, more_books=more,
-                    students=students,
+                    students=students, picked=picked, task=task, desk_task_for=DESK_TASK_FOR_STATUS,
                     pending=len(approvals.list_pending(conn)), message=request.query_params.get("msg"))
 
     @app.post("/desk/{task}")
@@ -552,6 +560,60 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
         ).fetchall()
         return page(request, "register.html", user, totals=register.totals(conn), books=books,
                     overdue=register.overdue_books(conn))
+
+    # ------------------------------------------------------------ history by date
+
+    @app.get("/borrowed")
+    def borrowed_page(request: Request):
+        # The old "Borrowed" page is now the Borrow tab of History.
+        query = request.url.query
+        return RedirectResponse("/history?kind=borrow" + ("&" + query if query else ""), 303)
+
+    @app.get("/history")
+    def history_page(request: Request, kind: str = "borrow", start: str = "", end: str = "",
+                     show: str = "all", download: str = "", user=Depends(current_user),
+                     conn=Depends(get_conn)):
+        if kind not in history.KINDS:
+            kind = "borrow"
+        today = date.today()
+
+        def as_date(value: str, fallback: date) -> date:
+            try:
+                return date.fromisoformat(value.strip()[:10])
+            except ValueError:
+                return fallback
+
+        lo = as_date(start, today)
+        hi = as_date(end, lo)
+        if hi < lo:
+            lo, hi = hi, lo
+        today_s = today.isoformat()
+        rows = history.rows_for(conn, kind, lo.isoformat(), hi.isoformat(), today_s)
+        counts: dict[str, int] = {}
+        for r in rows:
+            counts[r["state"]] = counts.get(r["state"], 0) + 1
+        if kind == "borrow" and show == "out":
+            rows = [r for r in rows if r["state"] != "Returned"]
+        else:
+            show = "all"
+
+        if download:
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            columns = history.CSV_COLUMNS[kind]
+            w.writerow([head for head, _ in columns])
+            for r in rows:
+                w.writerow([str(r.get(key) or "")[:10] if key in ("return_date", "take_date", "collected_on")
+                            else (r.get(key) or "") for _, key in columns])
+            name = f"{history.KINDS[kind].lower()}-{lo.isoformat()}" +                 (f"-to-{hi.isoformat()}" if hi != lo else "") + ".csv"
+            return Response(buf.getvalue(), media_type="text/csv",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+        week_start = today - timedelta(days=today.weekday())
+        return page(request, "history.html", user, kind=kind, kinds=history.KINDS, rows=rows,
+                    counts=counts, show=show, start=lo.isoformat(), end=hi.isoformat(), today=today_s,
+                    yesterday=(today - timedelta(days=1)).isoformat(),
+                    week_start=week_start.isoformat(), month_start=today.replace(day=1).isoformat())
 
     # ------------------------------------------------------------ librarian tools (5.5)
 

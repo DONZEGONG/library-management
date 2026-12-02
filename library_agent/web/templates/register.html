@@ -17,7 +17,7 @@
   <tr><th>Book ID</th><th>Name</th><th>Category</th><th>Author</th><th>Copy</th><th>Status</th><th>With</th><th>Due</th></tr>
   {% for b in books %}
   <tr>
-    <td>{{ b.book_id }}</td><td>{{ b.name }}</td><td>{{ b.category }}</td><td>{{ b.author }}</td><td>{{ b.copy_number }}</td>
+    <td><a href="/desk?book={{ b.book_id | urlencode }}#act" title="Open this book at the desk">{{ b.book_id }}</a></td><td>{{ b.name }}</td><td>{{ b.category }}</td><td>{{ b.author }}</td><td>{{ b.copy_number }}</td>
     <td class="status-{{ b.status }}">{{ b.status }}</td>
     <td>{% if b.student_name %}{{ b.student_name }} ({{ b.grade }}){% endif %}</td>
     <td>{{ b.due_date or '' }}</td>

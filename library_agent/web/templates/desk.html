@@ -55,7 +55,12 @@ main:has(.dk) { max-width: 1180px; }
 .dk .find select { flex: 0 1 13rem; min-height: 48px; width: auto; }
 .dk .results h2 { font-size: var(--text-md); margin: var(--space-xl) 0 var(--space-xs); }
 .dk .list { list-style: none; margin: 0; padding: 0; border-top: var(--rule-hair) solid var(--color-ink); }
-.dk .list li { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) auto; gap: var(--space-md); align-items: center; padding: var(--space-sm) 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
+.dk .list li, .dk .list .pick { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) auto; gap: var(--space-md); align-items: center; padding: var(--space-sm) 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
+.dk .list li:has(> .pick) { display: block; padding: 0; }
+.dk .list .pick { color: inherit; text-decoration: none; border-bottom: 0; padding-inline: var(--space-xs); margin-inline: calc(-1 * var(--space-xs)); border-radius: 8px; cursor: pointer; transition: background-color var(--dur-micro) var(--ease-out); }
+.dk .list .pick:hover { background: var(--color-paper-3); }
+.dk .list .pick:hover .name { text-decoration: underline; text-underline-offset: .2em; }
+.dk .list .pick[aria-current] { background: var(--color-accent-soft); box-shadow: inset 3px 0 0 var(--color-accent); }
 .dk .code { font-family: var(--font-outlier); font-size: var(--text-sm); color: var(--color-muted); }
 .dk .name { font-weight: 600; }
 .dk .sub { font-size: var(--text-sm); color: var(--color-muted); }
@@ -77,6 +82,7 @@ main:has(.dk) { max-width: 1180px; }
 #t-borrow:checked ~ .tabs [for=t-borrow], #t-return:checked ~ .tabs [for=t-return], #t-renew:checked ~ .tabs [for=t-renew], #t-reserve:checked ~ .tabs [for=t-reserve], #t-refer:checked ~ .tabs [for=t-refer] { background: var(--color-paper); color: var(--color-ink); box-shadow: 0 0 0 var(--rule-hair) var(--color-rule); }
 #t-borrow:focus-visible ~ .tabs [for=t-borrow], #t-return:focus-visible ~ .tabs [for=t-return], #t-renew:focus-visible ~ .tabs [for=t-renew], #t-reserve:focus-visible ~ .tabs [for=t-reserve], #t-refer:focus-visible ~ .tabs [for=t-refer] { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 #t-borrow:checked ~ .p-borrow, #t-return:checked ~ .p-return, #t-renew:checked ~ .p-renew, #t-reserve:checked ~ .p-reserve, #t-refer:checked ~ .p-refer { display: block; }
+.dk .picked { margin: calc(-1 * var(--space-xs)) 0 var(--space-md); color: var(--color-ink-2); }
 .dk .note { margin: var(--space-lg) 0 0; font-size: var(--text-sm); color: var(--color-muted); }
 .dk .note a { color: var(--color-ink); font-weight: 600; }
 .dk .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -113,9 +119,12 @@ main:has(.dk) { max-width: 1180px; }
       <ul class="list">
         {% for b in books %}
         {% set tone = 'in' if b.status == 'Available' else ('on' if b.status in ['Overdue', 'Lost', 'Damaged'] else 'out') %}
-        <li><span class="code">{{ b.book_id }}</span>
+        <li><a class="pick" href="/desk?q={{ q | urlencode }}&amp;category={{ category | urlencode }}&amp;book={{ b.book_id | urlencode }}#act"
+               data-book="{{ b.book_id }}" data-task="{{ desk_task_for.get(b.status, 'borrow') }}"
+               {% if picked and picked.book_id == b.book_id %}aria-current="true"{% endif %}>
+            <span class="code">{{ b.book_id }}</span>
             <span><span class="name">{{ b.name }}</span> <span class="sub">{{ [b.category, ('copy ' ~ b.copy_number) if b.copy_number else '', b.author] | select | join(', ') }}</span></span>
-            <span class="tag tag--{{ tone }} status-{{ b.status }}">{{ b.status }}</span></li>
+            <span class="tag tag--{{ tone }} status-{{ b.status }}">{{ b.status }}</span></a></li>
         {% endfor %}
       </ul>
       {% if more_books %}<p class="empty">Showing the first {{ books | length }}. Type more of the name to narrow it down.</p>{% endif %}
@@ -134,35 +143,35 @@ main:has(.dk) { max-width: 1180px; }
 
     <section class="well" aria-labelledby="act">
       <h2 id="act">Record an entry</h2>
-      <input type="radio" name="task" id="t-borrow" class="visually-hidden" checked>
-      <input type="radio" name="task" id="t-return" class="visually-hidden">
-      <input type="radio" name="task" id="t-renew" class="visually-hidden">
-      <input type="radio" name="task" id="t-reserve" class="visually-hidden">
-      <input type="radio" name="task" id="t-refer" class="visually-hidden">
+      <p class="picked hint" id="picked"{% if not picked %} hidden{% endif %}>{% if picked %}<b>{{ picked.name }}</b> ({{ picked.book_id }}) · {{ picked.status }}{% endif %}</p>
+      {% set bid = picked.book_id if picked else '' %}
+      {% for t in ['borrow', 'return', 'renew', 'reserve', 'refer'] %}
+      <input type="radio" name="task" id="t-{{ t }}" class="visually-hidden"{% if t == task %} checked{% endif %}>
+      {% endfor %}
       <div class="tabs">
         <label for="t-borrow">Borrow</label><label for="t-return">Return</label><label for="t-renew">Renew</label><label for="t-reserve">Reserve</label><label for="t-refer">Refer</label>
       </div>
 
       <div class="panel p-borrow"><form method="post" action="/desk/borrow">
-        <div><label for="b-book">Book ID</label><input id="b-book" name="book_id" required placeholder="B-101"></div>
+        <div><label for="b-book">Book ID</label><input id="b-book" name="book_id" required placeholder="B-101" value="{{ bid }}"></div>
         <div><label for="b-student">Student ID or name</label><input id="b-student" name="student" required placeholder="S-001"></div>
         <button class="btn btn--primary">Send for approval</button>
       </form></div>
 
       <div class="panel p-return"><form method="post" action="/desk/return">
-        <div><label for="r-book">Book ID</label><input id="r-book" name="book_id" required></div>
+        <div><label for="r-book">Book ID</label><input id="r-book" name="book_id" required value="{{ bid }}"></div>
         <div><label for="r-cond">Condition</label><select id="r-cond" name="condition"><option value="good">Good</option><option value="damaged">Damaged</option></select></div>
         <div><label for="r-notes">Notes (describe any damage)</label><textarea id="r-notes" name="notes" rows="2"></textarea></div>
         <button class="btn btn--primary">Send for approval</button>
       </form></div>
 
       <div class="panel p-renew"><form method="post" action="/desk/renew">
-        <div><label for="n-book">Book ID</label><input id="n-book" name="book_id" required></div>
+        <div><label for="n-book">Book ID</label><input id="n-book" name="book_id" required value="{{ bid }}"></div>
         <button class="btn btn--primary">Send for approval</button>
       </form></div>
 
       <div class="panel p-reserve"><form method="post" action="/desk/reserve">
-        <div><label for="v-book">Book ID</label><input id="v-book" name="book_id" required></div>
+        <div><label for="v-book">Book ID</label><input id="v-book" name="book_id" required value="{{ bid }}"></div>
         <div><label for="v-student">Student ID or name</label><input id="v-student" name="student" required></div>
         <button class="btn btn--primary">Reserve</button>
       </form></div>
@@ -170,7 +179,7 @@ main:has(.dk) { max-width: 1180px; }
       <div class="panel p-refer"><form method="post" action="/desk/refer">
         <p class="hint">Fines, due-date changes, lost books, corrections, or anything unsure.</p>
         <div><label for="f-notes">What happened</label><textarea id="f-notes" name="notes" rows="3" required></textarea></div>
-        <div><label for="f-book">Book ID (optional)</label><input id="f-book" name="book_id"></div>
+        <div><label for="f-book">Book ID (optional)</label><input id="f-book" name="book_id" value="{{ bid }}"></div>
         <div><label for="f-student">Student ID (optional)</label><input id="f-student" name="student"></div>
         <button class="btn btn--primary">Send to librarian</button>
       </form></div>
@@ -179,4 +188,29 @@ main:has(.dk) { max-width: 1180px; }
     </section>
   </div>
 </div>
+<script>
+// Clicking a book fills its ID into every entry form and opens the tab that
+// fits its status, without reloading. Without JavaScript the link reloads the
+// page with the same result.
+document.querySelectorAll('.dk .pick').forEach(function (a) {
+  a.addEventListener('click', function (e) {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    var id = a.dataset.book, task = a.dataset.task;
+    document.querySelectorAll('.dk .panel input[name=book_id]').forEach(function (i) { i.value = id; });
+    document.getElementById('t-' + task).checked = true;
+    document.querySelectorAll('.dk .pick[aria-current]').forEach(function (x) { x.removeAttribute('aria-current'); });
+    a.setAttribute('aria-current', 'true');
+    var note = document.getElementById('picked');
+    note.innerHTML = '';
+    var b = document.createElement('b'); b.textContent = a.querySelector('.name').textContent;
+    note.append(b, ' (' + id + ') · ' + a.querySelector('.tag').textContent);
+    note.hidden = false;
+    history.replaceState(null, '', a.href);
+    var next = document.querySelector('.p-' + task + ' input[name=student], .p-' + task + ' textarea, .p-' + task + ' button');
+    if (next) next.focus({ preventScroll: window.innerWidth > 960 });
+    if (window.innerWidth <= 960) document.getElementById('act').scrollIntoView({ behavior: 'smooth' });
+  });
+});
+</script>
 {% endblock %}
