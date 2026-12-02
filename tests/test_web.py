@@ -222,3 +222,38 @@ def test_history_tabs(desk):
     assert "Cover is torn" not in desk.get("/history", params={"kind": "refer", "start": "2020-01-01"}).text
     assert desk.get("/history", params={"kind": "nonsense"}).status_code == 200
     assert 'href="/desk?book=B-101#act"' in desk.get("/register").text
+
+
+def test_register_edit_and_delete_books(desk):
+    # Committee members see no Edit/Delete and can't use the pages.
+    assert "/books/B-301/edit" not in desk.get("/register").text
+    assert desk.get("/books/B-301/edit", follow_redirects=False).status_code in (303, 403)
+    desk.get("/logout")
+    desk.post("/login", data={"email": "lib@s.example"})
+    r = desk.get("/register")
+    assert 'href="/books/B-301/edit"' in r.text and 'href="/books/B-301/delete"' in r.text
+
+    # Edit: bad input keeps what was typed and says why.
+    r = desk.post("/books/B-301/edit", data={"name": "", "copy_number": "x", "year": "19"})
+    assert "Name is missing" in r.text and "Copy number" in r.text and "Year must be 4 digits" in r.text
+    r = desk.post("/books/b-301/edit", data={"name": "The Jungle Book (Illustrated)", "author": "Rudyard Kipling",
+                                             "category": "Classics", "copy_number": "1", "year": "2019"})
+    assert "Saved changes for B-301" in r.text and "The Jungle Book (Illustrated)" in r.text
+    assert "Classics" in desk.get("/register").text
+    assert "No changes for B-301" in desk.post("/books/B-301/edit", data={
+        "name": "The Jungle Book (Illustrated)", "author": "Rudyard Kipling", "category": "Classics",
+        "copy_number": "1", "year": "2019"}).text
+    assert "EDIT_BOOK" in desk.get("/activity").text
+
+    # Delete: a borrowed book can't be deleted; a reason is required.
+    desk.post("/desk/borrow", data={"book_id": "B-201", "student": "S-001"})
+    assert "waiting in Approvals" in desk.get("/books/B-201/delete").text
+    desk.post("/approvals/1/approve")
+    assert "is Borrowed" in desk.get("/books/B-201/delete").text
+    assert "is Borrowed" in desk.post("/books/B-201/delete", data={"reason": "old"}).text
+    assert "why the book is being deleted" in desk.post("/books/B-301/delete", data={"reason": " "}).text
+    r = desk.post("/books/B-301/delete", data={"reason": "Entered twice"})
+    assert "B-301 (The Jungle Book (Illustrated)) deleted" in r.text
+    assert "/books/B-301/edit" not in desk.get("/register").text
+    assert desk.get("/books/B-301/edit").status_code == 404
+    assert "DELETE_BOOK" in desk.get("/activity").text

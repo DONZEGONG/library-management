@@ -17,7 +17,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from .. import activity, approvals, catalogue, history, librarian, passwords, register, roster, uploads, voice
+from .. import (activity, approvals, books as bookedit, catalogue, history, librarian, passwords, register, roster,
+               uploads, voice)
 from ..agent import LibraryAgent
 from ..config import settings
 from ..db import connect, init_db
@@ -559,7 +560,49 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
             " WHERE b.deleted_at IS NULL ORDER BY b.name, b.copy_number"
         ).fetchall()
         return page(request, "register.html", user, totals=register.totals(conn), books=books,
-                    overdue=register.overdue_books(conn))
+                    overdue=register.overdue_books(conn), message=request.query_params.get("msg"),
+                    error=request.query_params.get("error"))
+
+    @app.get("/books/{book_id}/edit", response_class=HTMLResponse)
+    def book_edit_page(request: Request, book_id: str, user=Depends(librarian_only), conn=Depends(get_conn)):
+        b = register.get_book(conn, book_id.strip().upper())
+        if b is None:
+            raise HTTPException(404, f"No book {book_id}.")
+        form = request.session.pop("book_edit", None) or bookedit.current(b)
+        return page(request, "book_edit.html", user, b=b, form=form, labels=bookedit.LABELS,
+                    categories=register.categories(conn), error=request.query_params.get("error"))
+
+    @app.post("/books/{book_id}/edit")
+    def book_edit(request: Request, book_id: str, name: str = Form(""), author: str = Form(""),
+                  category: str = Form(""), copy_number: str = Form(""), isbn: str = Form(""),
+                  publisher: str = Form(""), year: str = Form(""), user=Depends(librarian_only),
+                  conn=Depends(get_conn)):
+        data = {"name": name, "author": author, "category": category, "copy_number": copy_number,
+                "isbn": isbn, "publisher": publisher, "year": year}
+        try:
+            result = bookedit.edit_book(conn, book_id, data, user["name"])
+        except bookedit.BookError as e:
+            request.session["book_edit"] = data  # keep what was typed
+            return RedirectResponse(f"/books/{quote(book_id)}/edit?error={quote(str(e))}", 303)
+        if not result["changed"]:
+            return _redirect("/register", f"No changes for {book_id.upper()}.")
+        return _redirect("/register", f"Saved changes for {book_id.upper()} ({name.strip()}).")
+
+    @app.get("/books/{book_id}/delete", response_class=HTMLResponse)
+    def book_delete_page(request: Request, book_id: str, user=Depends(librarian_only), conn=Depends(get_conn)):
+        b = register.get_book(conn, book_id.strip().upper())
+        if b is None:
+            raise HTTPException(404, f"No book {book_id}.")
+        return page(request, "book_delete.html", user, b=b, blocked=bookedit.blockers(conn, b),
+                    error=request.query_params.get("error"))
+
+    @app.post("/books/{book_id}/delete")
+    def book_delete(book_id: str, reason: str = Form(""), user=Depends(librarian_only), conn=Depends(get_conn)):
+        try:
+            message = bookedit.delete_book(conn, book_id, reason, user["name"])
+        except bookedit.BookError as e:
+            return RedirectResponse(f"/books/{quote(book_id)}/delete?error={quote(str(e))}", 303)
+        return _redirect("/register", message)
 
     # ------------------------------------------------------------ history by date
 

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Edit book{% endblock %}
+{% block head %}
+<style>
+  .bk-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:.6rem 1rem; }
+  .bk-grid label { display:flex; flex-direction:column; font-size:.9rem; font-weight:600; gap:.2rem; }
+  .bk-grid input { font-weight:400; }
+</style>
+{% endblock %}
+{% block content %}
+<h1>Edit {{ b.name }}</h1>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="/books/{{ b.book_id | urlencode }}/edit" class="card">
+  <p>Book ID: <b>{{ b.book_id }}</b> <span class="muted">(can't be changed; loans and history are linked to it)</span>
+    &middot; {{ b.status }}</p>
+  <div class="bk-grid">
+    <label>Name *<input name="name" required value="{{ form.name }}" autocomplete="off"></label>
+    <label>Author<input name="author" value="{{ form.author }}"></label>
+    <label>Category<input name="category" value="{{ form.category }}" list="categories"></label>
+    <label>Copy number *<input name="copy_number" required inputmode="numeric" pattern="[0-9]+" value="{{ form.copy_number }}"></label>
+    <label>ISBN<input name="isbn" value="{{ form.isbn }}"></label>
+    <label>Publisher<input name="publisher" value="{{ form.publisher }}"></label>
+    <label>Year<input name="year" inputmode="numeric" pattern="[0-9]{4}" placeholder="2019" value="{{ form.year }}"></label>
+  </div>
+  <datalist id="categories">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+  <p class="muted">To change whether the book is Available, Lost or Damaged, use <a href="/librarian">Librarian tools</a>.</p>
+  <p class="row"><button>Save changes</button> <a href="/register">Cancel</a></p>
+</form>
+{% endblock %}
