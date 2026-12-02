@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from .. import activity, approvals, catalogue, librarian, passwords, register, roster, uploads, voice
+from .. import activity, approvals, catalogue, history, librarian, passwords, register, roster, uploads, voice
 from ..agent import LibraryAgent
 from ..config import settings
 from ..db import connect, init_db
@@ -561,11 +561,20 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
         return page(request, "register.html", user, totals=register.totals(conn), books=books,
                     overdue=register.overdue_books(conn))
 
-    # ------------------------------------------------------------ borrowed on a date
+    # ------------------------------------------------------------ history by date
 
     @app.get("/borrowed")
-    def borrowed_page(request: Request, start: str = "", end: str = "", show: str = "all",
-                      download: str = "", user=Depends(current_user), conn=Depends(get_conn)):
+    def borrowed_page(request: Request):
+        # The old "Borrowed" page is now the Borrow tab of History.
+        query = request.url.query
+        return RedirectResponse("/history?kind=borrow" + ("&" + query if query else ""), 303)
+
+    @app.get("/history")
+    def history_page(request: Request, kind: str = "borrow", start: str = "", end: str = "",
+                     show: str = "all", download: str = "", user=Depends(current_user),
+                     conn=Depends(get_conn)):
+        if kind not in history.KINDS:
+            kind = "borrow"
         today = date.today()
 
         def as_date(value: str, fallback: date) -> date:
@@ -579,17 +588,11 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
         if hi < lo:
             lo, hi = hi, lo
         today_s = today.isoformat()
-        rows = []
-        for r in register.borrowed_between(conn, lo.isoformat(), hi.isoformat()):
-            if r["return_date"]:
-                state = "Returned"
-            elif r["due_date"] < today_s:
-                state = "Overdue"
-            else:
-                state = "Out"
-            rows.append({**dict(r), "state": state})
-        counts = {s: sum(1 for r in rows if r["state"] == s) for s in ("Out", "Overdue", "Returned")}
-        if show == "out":
+        rows = history.rows_for(conn, kind, lo.isoformat(), hi.isoformat(), today_s)
+        counts: dict[str, int] = {}
+        for r in rows:
+            counts[r["state"]] = counts.get(r["state"], 0) + 1
+        if kind == "borrow" and show == "out":
             rows = [r for r in rows if r["state"] != "Returned"]
         else:
             show = "all"
@@ -597,19 +600,18 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
         if download:
             buf = io.StringIO()
             w = csv.writer(buf)
-            w.writerow(["take_date", "book_id", "book", "category", "student_id", "student", "grade",
-                        "due_date", "returned_on", "state"])
+            columns = history.CSV_COLUMNS[kind]
+            w.writerow([head for head, _ in columns])
             for r in rows:
-                w.writerow([r["take_date"][:10], r["book_id"], r["book_name"], r["category"], r["student_id"],
-                            r["student_name"], r["grade"], r["due_date"], (r["return_date"] or "")[:10],
-                            r["state"]])
-            name = f"borrowed-{lo.isoformat()}" + (f"-to-{hi.isoformat()}" if hi != lo else "") + ".csv"
+                w.writerow([str(r.get(key) or "")[:10] if key in ("return_date", "take_date", "collected_on")
+                            else (r.get(key) or "") for _, key in columns])
+            name = f"{history.KINDS[kind].lower()}-{lo.isoformat()}" +                 (f"-to-{hi.isoformat()}" if hi != lo else "") + ".csv"
             return Response(buf.getvalue(), media_type="text/csv",
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
         week_start = today - timedelta(days=today.weekday())
-        return page(request, "borrowed.html", user, rows=rows, counts=counts, show=show,
-                    start=lo.isoformat(), end=hi.isoformat(), today=today_s,
+        return page(request, "history.html", user, kind=kind, kinds=history.KINDS, rows=rows,
+                    counts=counts, show=show, start=lo.isoformat(), end=hi.isoformat(), today=today_s,
                     yesterday=(today - timedelta(days=1)).isoformat(),
                     week_start=week_start.isoformat(), month_start=today.replace(day=1).isoformat())
 

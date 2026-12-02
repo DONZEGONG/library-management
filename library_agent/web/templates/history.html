@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}History · {{ kinds[kind] }}{% endblock %}
+{% block head %}
+<style>
+  .hs-tabs { display:flex; gap:.3rem; flex-wrap:wrap; margin:0 0 1rem; padding:.3rem; background:#eef1f6; border-radius:10px; width:fit-content; max-width:100%; }
+  .hs-tabs a { padding:.45rem 1rem; border-radius:8px; color:var(--ink); text-decoration:none; font-weight:600; font-size:.95rem; }
+  .hs-tabs a:hover { background:#fff; }
+  .hs-tabs a[aria-current] { background:#fff; box-shadow:0 0 0 1px var(--line); }
+  .hs-form { display:flex; gap:.8rem; flex-wrap:wrap; align-items:flex-end; }
+  .hs-form label { display:flex; flex-direction:column; gap:.2rem; font-size:.85rem; color:var(--muted); }
+  .hs-quick { display:flex; gap:.4rem; flex-wrap:wrap; margin-top:.8rem; }
+  .hs-quick a { padding:.2rem .7rem; border:1px solid var(--line); border-radius:99px; background:#fff; color:var(--ink); text-decoration:none; font-size:.85rem; }
+  .hs-quick a:hover { border-color:var(--muted); }
+  .hs-quick a[aria-current] { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .hs-bar { display:flex; gap:1rem; flex-wrap:wrap; align-items:center; justify-content:space-between; margin:1rem 0 .6rem; }
+  .hs-bar h2 { font-size:1.1rem; margin:0; }
+  .hs-bar .row a { font-size:.9rem; }
+  .state { display:inline-block; padding:.05rem .5rem; border-radius:99px; font-size:.8rem; font-weight:600; white-space:nowrap; background:#eef1f6; }
+  .state-Overdue, .state-Late, .state-Damaged, .state-Waiting { background:var(--redbg); color:var(--red); }
+  .state-Returned, .state-On-time, .state-Collected, .state-Handled, .state-Held { background:#e3f4ee; color:#1f5e4a; }
+  td a { color:var(--accent); }
+  td.id { font-family:ui-monospace, monospace; font-size:.9rem; }
+  td.id, td.d, th { white-space:nowrap; }
+  @media print { .hs-tabs, form.card, .hs-bar .row { display:none; } }
+</style>
+{% endblock %}
+{% block content %}
+{% set verb = {'borrow': 'Taken out', 'return': 'Returned', 'renew': 'Renewed', 'reserve': 'Reserved', 'refer': 'Referred'}[kind] %}
+{% macro book_cell(r) %}{% if r.book_id %}<a href="/desk?book={{ r.book_id | urlencode }}#act" title="Open this book at the desk">{{ r.book_id }}</a>{% endif %}{% endmacro %}
+{% macro student_cell(r) %}{% if r.student_name %}{{ r.student_name }} <span class="muted">{{ r.student_id }}{% if r.grade %}, grade {{ r.grade }}{% endif %}</span>{% else %}{{ r.student_id }}{% endif %}{% endmacro %}
+{% set q = 'start=' ~ start ~ '&end=' ~ end %}
+
+<h1>History</h1>
+
+<nav class="hs-tabs" aria-label="Kind of history">
+  {% for k, label in kinds.items() %}<a href="/history?kind={{ k }}&amp;{{ q | e }}"{% if k == kind %} aria-current="page"{% endif %}>{{ {'borrow': 'Borrow', 'return': 'Return', 'renew': 'Renew', 'reserve': 'Reserve', 'refer': 'Refer'}[k] }}</a>{% endfor %}
+</nav>
+
+<form method="get" action="/history" class="card">
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <div class="hs-form">
+    <label>From <input type="date" name="start" value="{{ start }}" max="{{ today }}"></label>
+    <label>To <input type="date" name="end" value="{{ end }}" max="{{ today }}"></label>
+    {% if kind == 'borrow' %}
+    <label>Show
+      <select name="show">
+        <option value="all"{% if show == 'all' %} selected{% endif %}>Every book taken</option>
+        <option value="out"{% if show == 'out' %} selected{% endif %}>Only books not back yet</option>
+      </select>
+    </label>
+    {% endif %}
+    <button>Show list</button>
+  </div>
+  <div class="hs-quick">
+    {% set ns = namespace(lit=false) %}
+    {% for label, s, e in [('Today', today, today), ('Yesterday', yesterday, yesterday), ('This week', week_start, today), ('This month', month_start, today)] %}
+    <a href="/history?kind={{ kind }}&amp;start={{ s }}&amp;end={{ e }}&amp;show={{ show }}"{% if s == start and e == end and not ns.lit %}{% set ns.lit = true %} aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </div>
+</form>
+
+<div class="stats">
+  <div class="stat"><b>{{ counts.values() | sum }}</b>{{ verb | lower }}</div>
+  {% for state, n in counts | dictsort %}<div class="stat"><b>{{ n }}</b>{{ state | lower }}</div>{% endfor %}
+</div>
+
+<div class="hs-bar">
+  <h2>{{ verb }} {% if start == end %}on {{ start }}{% else %}from {{ start }} to {{ end }}{% endif %}</h2>
+  {% if rows %}<span class="row"><a href="/history?kind={{ kind }}&amp;start={{ start }}&amp;end={{ end }}&amp;show={{ show }}&amp;download=csv">Download as spreadsheet (CSV)</a>
+  <button type="button" class="secondary" onclick="window.print()">Print</button></span>{% endif %}
+</div>
+
+<div style="overflow-x:auto">
+<table>
+{% if kind == 'borrow' %}
+  <tr><th>Taken</th><th>Book ID</th><th>Book</th><th>Student</th><th>Due</th><th>Returned</th><th>Now</th></tr>
+  {% for r in rows %}
+  <tr><td class="d">{{ r.date }}</td><td class="id">{{ book_cell(r) }}</td>
+    <td>{{ r.book_name }}{% if r.category %} <span class="muted">{{ r.category }}</span>{% endif %}</td>
+    <td>{{ student_cell(r) }}</td>
+    <td class="d">{{ r.due_date }}{% if r.renewals %} <span class="muted">(renewed {{ r.renewals }}×)</span>{% endif %}</td>
+    <td class="d">{{ (r.return_date or '')[:10] }}</td><td><span class="state state-{{ r.state | replace(' ', '-') }}">{{ r.state }}</span></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">No books were taken out {% if start == end %}on this day{% else %}in these dates{% endif %}{% if show == 'out' %} that are still out{% endif %}.</td></tr>{% endfor %}
+
+{% elif kind == 'return' %}
+  <tr><th>Returned</th><th>Book ID</th><th>Book</th><th>Student</th><th>Taken</th><th>Was due</th><th>Condition</th></tr>
+  {% for r in rows %}
+  <tr><td class="d">{{ r.date }}</td><td class="id">{{ book_cell(r) }}</td>
+    <td>{{ r.book_name }}{% if r.category %} <span class="muted">{{ r.category }}</span>{% endif %}</td>
+    <td>{{ student_cell(r) }}</td><td class="d">{{ r.take_date[:10] }}</td><td class="d">{{ r.due_date }}</td>
+    <td><span class="state state-{{ r.state | replace(' ', '-') }}">{{ r.state }}</span></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">No books were returned {% if start == end %}on this day{% else %}in these dates{% endif %}.</td></tr>{% endfor %}
+
+{% elif kind == 'renew' %}
+  <tr><th>Renewed</th><th>Book ID</th><th>Book</th><th>Student</th><th>Was due</th><th>Now due</th><th>Approved by</th><th>Now</th></tr>
+  {% for r in rows %}
+  <tr><td class="d">{{ r.date }} <span class="muted">{{ r.time }}</span></td><td class="id">{{ book_cell(r) }}</td>
+    <td>{{ r.book_name }}</td><td>{{ student_cell(r) }}</td>
+    <td class="d">{{ r.old_due }}</td><td class="d">{{ r.new_due }}</td><td>{{ r.decided_by }}</td>
+    <td><span class="state state-{{ r.state | replace(' ', '-') }}">{{ r.state }}</span></td></tr>
+  {% else %}<tr><td colspan="8" class="muted">No books were renewed {% if start == end %}on this day{% else %}in these dates{% endif %}.</td></tr>{% endfor %}
+
+{% elif kind == 'reserve' %}
+  <tr><th>Reserved</th><th>Book ID</th><th>Book</th><th>Student</th><th>Held until</th><th>Collected</th><th>Now</th></tr>
+  {% for r in rows %}
+  <tr><td class="d">{{ r.date }}</td><td class="id">{{ book_cell(r) }}</td>
+    <td>{{ r.book_name }}{% if r.category %} <span class="muted">{{ r.category }}</span>{% endif %}</td>
+    <td>{{ student_cell(r) }}</td>
+    <td class="d">{{ r.expires_on or ('waiting for the book' if r.state == 'In queue' else '') }}</td>
+    <td class="d">{{ (r.collected_on or '')[:10] }}</td>
+    <td><span class="state state-{{ r.state | replace(' ', '-') }}">{{ r.state }}</span></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">No books were reserved {% if start == end %}on this day{% else %}in these dates{% endif %}.</td></tr>{% endfor %}
+
+{% else %}
+  <tr><th>Referred</th><th>What happened</th><th>Book</th><th>Student</th><th>Sent by</th><th>Now</th></tr>
+  {% for r in rows %}
+  <tr><td class="d">{{ r.date }} <span class="muted">{{ r.time }}</span></td><td>{{ r.summary }}</td>
+    <td>{% if r.book_id %}<span class="id">{{ book_cell(r) }}</span> {{ r.book_name }}{% endif %}</td>
+    <td>{{ student_cell(r) }}</td><td>{{ r.sent_by }}</td>
+    <td><span class="state state-{{ r.state | replace(' ', '-') }}">{{ r.state }}</span>
+      {% if r.decided_by %}<span class="muted">by {{ r.decided_by }}{% if r.decision_reason %}: {{ r.decision_reason }}{% endif %}</span>{% endif %}</td></tr>
+  {% else %}<tr><td colspan="6" class="muted">Nothing was referred to the librarian {% if start == end %}on this day{% else %}in these dates{% endif %}.</td></tr>{% endfor %}
+{% endif %}
+</table>
+</div>
+<p class="muted">{% if kind in ['borrow', 'return', 'renew'] %}Only entries a committee member has approved are listed. Ones still waiting are in <a href="/approvals">Approvals</a>.{% elif kind == 'refer' %}Waiting referrals are in <a href="/approvals">Approvals</a> for the librarian.{% else %}Reservations are saved straight away, so every one is listed.{% endif %}
+Click a Book ID to open that book at the desk.</p>
+{% endblock %}

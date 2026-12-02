@@ -163,7 +163,7 @@ def test_desk_book_links_open_entry_form(desk):
 def test_borrowed_on_a_date(desk):
     from datetime import date, timedelta
     today = date.today().isoformat()
-    r = desk.get("/borrowed")
+    r = desk.get("/borrowed")  # the old address now opens the Borrow tab of History
     assert r.status_code == 200 and f"Taken out on {today}" in r.text and "No books were taken out" in r.text
     desk.post("/desk/borrow", data={"book_id": "B-101", "student": "S-001"})
     assert "Charlotte" not in desk.get("/borrowed").text  # not listed until approved
@@ -190,4 +190,35 @@ def test_borrowed_on_a_date(desk):
     assert r.headers["content-type"].startswith("text/csv")
     assert f'borrowed-{today}.csv' in r.headers["content-disposition"]
     lines = r.text.strip().splitlines()
-    assert lines[0].startswith("take_date,book_id") and len(lines) == 3
+    assert lines[0].startswith("taken_on,book_id") and len(lines) == 3
+
+
+def test_history_tabs(desk):
+    from datetime import date
+    today = date.today().isoformat()
+    desk.post("/desk/borrow", data={"book_id": "B-101", "student": "S-001"})
+    desk.post("/approvals/1/approve")
+    desk.post("/desk/renew", data={"book_id": "B-101"})
+    desk.post("/approvals/2/approve")
+    desk.post("/desk/return", data={"book_id": "B-101", "condition": "good"})
+    desk.post("/approvals/3/approve")
+    desk.post("/desk/reserve", data={"book_id": "B-201", "student": "S-001"})
+    desk.post("/desk/refer", data={"notes": "Cover is torn", "book_id": "B-201", "student": "S-001"})
+
+    for kind, words in {"borrow": ["Taken out on", "Charlotte", "Asha Rao", "state-Returned"],
+                        "return": ["Returned on", "Charlotte", "Asha Rao", "state-On-time"],
+                        "renew": ["Renewed on", "Charlotte", "Asha Rao", "Approved by"],
+                        "reserve": ["Reserved on", "Wings of Fire", "Asha Rao", "state-Held"],
+                        "refer": ["Referred on", "Cover is torn", "Asha Rao", "state-Waiting"]}.items():
+        r = desk.get("/history", params={"kind": kind})
+        assert r.status_code == 200, kind
+        for w in words:
+            assert w in r.text, (kind, w)
+        assert f'aria-current="page">{kind.title()}</a>' in r.text
+        csv_text = desk.get("/history", params={"kind": kind, "start": today, "download": "csv"}).text
+        assert len(csv_text.strip().splitlines()) == 2, kind
+    # Book IDs open the book at the desk; nothing shows on another day.
+    assert 'href="/desk?book=B-201#act"' in desk.get("/history", params={"kind": "reserve"}).text
+    assert "Cover is torn" not in desk.get("/history", params={"kind": "refer", "start": "2020-01-01"}).text
+    assert desk.get("/history", params={"kind": "nonsense"}).status_code == 200
+    assert 'href="/desk?book=B-101#act"' in desk.get("/register").text
