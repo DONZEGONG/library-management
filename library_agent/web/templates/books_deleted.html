@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Deleted books{% endblock %}
+{% block content %}
+<h1>Deleted books</h1>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+<p class="muted">Restoring puts a book back on the register and the desk with the same Book ID and all its history.</p>
+<div style="overflow-x:auto">
+<table>
+  <tr><th>Book ID</th><th>Name</th><th>Category</th><th>Copy</th><th>Deleted</th><th>By</th><th>Reason</th><th></th></tr>
+  {% for b in rows %}
+  <tr>
+    <td>{{ b.book_id }}</td><td>{{ b.name }}{% if b.author %} <span class="muted">{{ b.author }}</span>{% endif %}</td>
+    <td>{{ b.category }}</td><td>{{ b.copy_number }}</td>
+    <td style="white-space:nowrap">{{ (b.deleted_at or '')[:10] }}</td><td>{{ b.deleted_by }}</td><td>{{ b.delete_reason }}</td>
+    <td><form method="post" action="/books/{{ b.book_id | urlencode }}/restore"><button class="secondary">Restore</button></form></td>
+  </tr>
+  {% else %}
+  <tr><td colspan="8" class="muted">No deleted books.</td></tr>
+  {% endfor %}
+</table>
+</div>
+<p><a href="/register">Back to the register</a></p>
+{% endblock %}

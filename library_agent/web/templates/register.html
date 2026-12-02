@@ -16,6 +16,7 @@
   {% for s, n in totals.by_status.items() %}<div class="stat"><b>{{ n }}</b>{{ s }}</div>{% endfor %}
 </div>
 <br>
+{% if user.role == 'librarian' and deleted %}<p><a href="/books/deleted">Deleted books ({{ deleted }})</a> <span class="muted">&middot; restore a book deleted by mistake</span></p>{% endif %}
 {% if overdue %}
 <div class="alert"><b>Red alert: {{ overdue | length }} book(s) overdue</b>
   <ul>{% for o in overdue %}<li>{{ o.name }} ({{ o.book_id }}), {{ o.student_name }}, grade {{ o.grade }}, due {{ o.due_date }}</li>{% endfor %}</ul>

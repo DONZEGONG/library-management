@@ -95,3 +95,35 @@ def delete_book(conn, book_id: str, reason: str, user: str) -> str:
                  "manual")
     conn.commit()
     return f"{book['book_id']} ({book['name']}) deleted. Its history is kept."
+
+
+def deleted_books(conn) -> list:
+    return conn.execute(
+        "SELECT book_id, name, author, category, copy_number, status, deleted_at, deleted_by, delete_reason"
+        " FROM books WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC, book_id"
+    ).fetchall()
+
+
+def restore_book(conn, book_id: str, user: str) -> str:
+    """Put a deleted book back on the register with its old ID and history."""
+    book = conn.execute("SELECT * FROM books WHERE book_id = ? AND deleted_at IS NOT NULL",
+                        (book_id.strip().upper(),)).fetchone()
+    if book is None:
+        raise BookError(f"{book_id.upper()} is not a deleted book.")
+    status = book["status"]
+    # A book can only be deleted while it is in, but older deletions (or the
+    # bulk copy-count change) may have left it showing as out. With no open
+    # loan or hold behind that, it comes back as Available.
+    open_loan = conn.execute("SELECT 1 FROM loans WHERE book_id = ? AND return_date IS NULL AND deleted_at IS NULL",
+                             (book["book_id"],)).fetchone()
+    held = conn.execute("SELECT 1 FROM reservations WHERE book_id = ? AND active = 1",
+                        (book["book_id"],)).fetchone()
+    if (status in (states.BORROWED, states.OVERDUE) and not open_loan) or (status == states.RESERVED and not held):
+        status = states.AVAILABLE
+    conn.execute("UPDATE books SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, status = ?,"
+                 " updated_at = ? WHERE book_id = ?", (status, now(), book["book_id"]))
+    states.record_decision(conn, "record_restored", f"book {book['book_id']} restored", user,
+                           book_id=book["book_id"])
+    activity.log(conn, user, "RESTORE_BOOK", f"{book['book_id']} {book['name']} restored as {status}", "manual")
+    conn.commit()
+    return f"{book['book_id']} ({book['name']}) is back on the register as {status}."

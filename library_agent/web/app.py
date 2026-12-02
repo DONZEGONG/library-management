@@ -559,9 +559,23 @@ def create_app(db_path: str | None = None, agent_factory=None, mailer: Mailer | 
             " LEFT JOIN students s ON s.student_id = l.student_id"
             " WHERE b.deleted_at IS NULL ORDER BY b.name, b.copy_number"
         ).fetchall()
+        deleted = conn.execute("SELECT COUNT(*) FROM books WHERE deleted_at IS NOT NULL").fetchone()[0]
         return page(request, "register.html", user, totals=register.totals(conn), books=books,
-                    overdue=register.overdue_books(conn), message=request.query_params.get("msg"),
+                    overdue=register.overdue_books(conn), deleted=deleted, message=request.query_params.get("msg"),
                     error=request.query_params.get("error"))
+
+    @app.get("/books/deleted", response_class=HTMLResponse)
+    def deleted_books_page(request: Request, user=Depends(librarian_only), conn=Depends(get_conn)):
+        return page(request, "books_deleted.html", user, rows=bookedit.deleted_books(conn),
+                    message=request.query_params.get("msg"), error=request.query_params.get("error"))
+
+    @app.post("/books/{book_id}/restore")
+    def book_restore(book_id: str, user=Depends(librarian_only), conn=Depends(get_conn)):
+        try:
+            message = bookedit.restore_book(conn, book_id, user["name"])
+        except bookedit.BookError as e:
+            return RedirectResponse(f"/books/deleted?error={quote(str(e))}", 303)
+        return _redirect("/register", message)
 
     @app.get("/books/{book_id}/edit", response_class=HTMLResponse)
     def book_edit_page(request: Request, book_id: str, user=Depends(librarian_only), conn=Depends(get_conn)):
