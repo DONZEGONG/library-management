@@ -218,8 +218,6 @@ def _errors(row: dict) -> list[str]:
     errors = []
     if not row["title"]:
         errors.append("Title is missing.")
-    if not row["author"]:
-        errors.append("Author is missing.")
     if row["isbn_raw"] and not isbn_valid(row["isbn"]):
         errors.append(f"ISBN {row['isbn_raw']} is not valid.")
     copies = _whole_number(row["copies"])
@@ -265,9 +263,6 @@ def check(conn, rows: list[dict], catalogue: Catalogue | None = None) -> dict:
                     row[field] = value
         row["errors"] = _errors(row)
         row["match"] = Catalogue.summary(g) if g is not None and row["title"] else None
-        if row["match"] and row["decision"]["mode"] != "new" and not g["author"]:
-            # Most old catalogue entries have no author; only the copy count changes here.
-            row["errors"] = [e for e in row["errors"] if e != "Author is missing."]
         if row["skip"]:
             row["status"], row["message"], row["ready"] = "skip", "Skipped: this row will not be saved.", True
         elif row["errors"]:
