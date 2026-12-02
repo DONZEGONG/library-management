@@ -327,3 +327,12 @@ def test_voice_say_gemini_failure_is_503(web, monkeypatch):
         raise RuntimeError("quota")
     monkeypatch.setattr(voice, "_post", boom)
     assert web.post("/api/voice/say", json={"text": "Hello"}).status_code == 503
+
+
+def test_author_is_optional(conn):
+    result = catalogue.check(conn, [row("A Book With No Author", "", "2")])
+    r = result["rows"][0]
+    assert r["status"] == "new" and not r["errors"] and result["ready"]
+    saved = catalogue.save(conn, result["rows"], "Lib Rarian")
+    books = conn.execute("SELECT author FROM books WHERE name = 'A Book With No Author'").fetchall()
+    assert len(books) == 2 and all(b["author"] == "" for b in books), saved

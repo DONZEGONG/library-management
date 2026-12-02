@@ -46,7 +46,7 @@
 
 <section class="card panel" id="tab-file">
   <h2 class="sub">Upload a CSV or Excel file</h2>
-  <p class="muted">Columns: ISBN, Title, Author, Publisher, Year, Category, Copies. Title and Author are needed; an empty Copies means 1. Up to {{ '{:,}'.format(max_rows) }} rows.</p>
+  <p class="muted">Columns: ISBN, Title, Author, Publisher, Year, Category, Copies. Only Title is needed (Author is optional); an empty Copies means 1. Up to {{ '{:,}'.format(max_rows) }} rows.</p>
   <input type="file" id="file" accept=".csv,.xlsx,.xlsm,text/csv">
   <div id="mapping" hidden>
     <p id="map-note" class="muted"></p>
@@ -94,7 +94,7 @@
   <div class="counts" id="counts"></div>
   <div class="table-wrap">
   <table id="preview">
-    <thead><tr><th>Status</th><th>Title *</th><th>Author *</th><th>ISBN</th><th>Publisher</th><th>Year</th><th>Category</th><th>Copies</th><th>Copies in the library</th><th></th></tr></thead>
+    <thead><tr><th>Status</th><th>Title *</th><th>Author</th><th>ISBN</th><th>Publisher</th><th>Year</th><th>Category</th><th>Copies</th><th>Copies in the library</th><th></th></tr></thead>
     <tbody id="rows"><tr><td colspan="10" class="muted">The list is empty. Upload a file, scan, speak or type books in.</td></tr></tbody>
   </table>
   </div>
@@ -311,7 +311,7 @@ $("file").addEventListener("change", async () => {
   $("map-note").textContent = `${parsed.rows.length} row(s) in ${f.name}. ` + (remembered
     ? "Using the column matching you chose last time for this layout; change it if needed."
     : "Check which column holds each detail (done once per file layout).");
-  $("map").innerHTML = FIELDS.map(fl => `<label>${LABELS[fl]}${fl === "title" || fl === "author" ? " *" : ""}
+  $("map").innerHTML = FIELDS.map(fl => `<label>${LABELS[fl]}${fl === "title" ? " *" : ""}
     <select data-map="${fl}"><option value="">(not in this file)</option>
     ${parsed.headers.map((h, i) => `<option value="${i}" ${map[fl] === i ? "selected" : ""}>${esc(h)}${parsed.rows[0] ? ` (e.g. ${esc(String(parsed.rows[0][i]).slice(0, 25))})` : ""}</option>`).join("")}
     </select></label>`).join("");
@@ -320,7 +320,7 @@ $("file").addEventListener("change", async () => {
   $("map-go").onclick = () => {
     const m = {};
     document.querySelectorAll("[data-map]").forEach(s => m[s.dataset.map] = s.value === "" ? null : Number(s.value));
-    if (m.title == null || m.author == null) { $("file-msg").innerHTML = '<span class="err">Choose the Title and Author columns.</span>'; return; }
+    if (m.title == null) { $("file-msg").innerHTML = '<span class="err">Choose the Title column.</span>'; return; }
     store.set(key, m);
     const list = parsed.rows.map(row => { const d = {}; FIELDS.forEach(fl => d[fl] = m[fl] == null ? "" : (row[m[fl]] ?? "")); return blank("file", d); });
     if (addRows(list)) { $("mapping").hidden = true; $("file").value = ""; $("file-msg").textContent = `${list.length} row(s) added to the list. Checking...`; check(); }
@@ -496,6 +496,7 @@ function sim(a, b) {   // word overlap, enough to find "remove <title>"
   return (2 * same) / (a.size + b.size);
 }
 const plural = (n) => `${n} ${n === 1 ? "copy" : "copies"}`;
+const byAuthor = (a) => (a ? ` by ${a}` : "");
 
 function parseBook(seg) {
   const s = seg.trim().replace(/^(and|also|then)\s+/i, "").replace(/[,]+$/, "");
@@ -504,6 +505,11 @@ function parseBook(seg) {
   if (m) return {title: m[2], author: m[3], copiesWord: m[1]};
   m = s.match(/^(.+?)\s*,?\s+by\s+(.+?)(?:\s*,?\s+(-?\w+)\s+cop(?:y|ies))?\s*$/i);
   if (m) return {title: m[1], author: m[2], copiesWord: m[3]};
+  // No author: "two copies of Wings of Fire", "Wings of Fire, 2 copies" or just the title.
+  m = s.match(/^(\S+)\s+cop(?:y|ies)\s+of\s+(.+)$/i);
+  if (m) return {title: m[2], author: "", copiesWord: m[1]};
+  m = s.match(/^(.+?)(?:\s*,?\s+(-?\w+)\s+cop(?:y|ies))?\s*$/i);
+  if (m) return {title: m[1], author: "", copiesWord: m[2]};
   return null;
 }
 
@@ -556,7 +562,7 @@ async function addSpoken(b, confidence) {
     if (copies < 1) { await say("Copies must be 1 or more, so I didn't add that. Please say it again."); return; }
   }
   b.title = titleCase(b.title); b.author = titleCase(b.author);
-  if (confidence && confidence < 0.6 && !(await yesNo(`Did you say '${b.title}' by ${b.author}?`))) { await say("OK, please say it again."); return; }
+  if (confidence && confidence < 0.6 && !(await yesNo(`Did you say '${b.title}'${byAuthor(b.author)}?`))) { await say("OK, please say it again."); return; }
   if (!voiceOn) return;
   state("Looking the book up...");
   const found = await lookup({title: b.title, author: b.author});
@@ -565,7 +571,7 @@ async function addSpoken(b, confidence) {
     const differs = normText(found.title) !== normText(b.title) || (found.author && normText(found.author) !== normText(b.author));
     const close = sim(found.title, b.title) >= 0.5 || sim(found.author, b.author) >= 0.5;
     if (differs && close) {
-      if (await yesNo(`Did you say '${found.title}' by ${found.author || b.author}?`)) {
+      if (await yesNo(`Did you say '${found.title}'${byAuthor(found.author || b.author)}?`)) {
         b.title = found.title; b.author = found.author || b.author;
         Object.assign(extra, {isbn: found.isbn, publisher: found.publisher, year: found.year});
       }
@@ -574,7 +580,7 @@ async function addSpoken(b, confidence) {
   if (!voiceOn) return;
   const r = blank("voice", {title: b.title, author: b.author, copies: String(copies), ...extra});
   if (!addRows([r])) return;
-  await say(`Got it. ${b.title} by ${b.author}, ${plural(copies)}.`);
+  await say(`Got it. ${b.title}${byAuthor(b.author)}, ${plural(copies)}.`);
   await check();
   const row = rowById(r.id) || rows.find(x => x.source === "voice" && normText(x.title) === normText(b.title));
   if (row && row.status === "exists" && !row.decision?.mode) await askCopies(row);
@@ -607,7 +613,7 @@ async function finish() {
 
 async function handle(h) {
   let t = normText(h.text).replace(/^(please )?add (the )?(following )?books?\b/, "").trim();
-  if (!t) return say("Go ahead: say the title, by the author, and the number of copies.");
+  if (!t) return say("Go ahead: say the title, by the author if you know it, and the number of copies.");
   let m;
   if (/^(cancel|cancel everything|stop|quit)$/.test(t)) {
     if (await yesNo("Cancel and clear the books added by voice? Nothing has been saved.")) {
@@ -632,7 +638,7 @@ async function handle(h) {
       if (n == null || n < 1) return say("Copies must be a number of 1 or more.");
       r.copies = String(n); await check(); return say(`Changed. ${r.title}, ${plural(n)}.`);
     }
-    r[m[1]] = titleCase(m[2]); await check(); return say(`Changed. ${r.title} by ${r.author}, ${plural(Number(r.copies) || 1)}.`);
+    r[m[1]] = titleCase(m[2]); await check(); return say(`Changed. ${r.title}${byAuthor(r.author)}, ${plural(Number(r.copies) || 1)}.`);
   }
   if ((m = t.match(/^(?:remove|delete) (.+)$/))) {
     let best = null, score = 0.5;
@@ -656,7 +662,7 @@ async function handle(h) {
 
 async function voiceLoop(first) {
   if (rows.some(r => r.source === "voice")) await say("Welcome back. Your earlier voice list is still here. Carry on, or say read the list.");
-  else await say("Voice add is on. Say each book as: title, by author, and the number of copies. Say done when you have finished.");
+  else await say("Voice add is on. Say each book as: title, by author (if you know it), and the number of copies. Say done when you have finished.");
   if (first) await handle({text: first, confidence: 1});
   while (voiceOn) {
     const h = await hear();
