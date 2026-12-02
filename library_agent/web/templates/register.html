@@ -1,7 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Register{% endblock %}
+{% block head %}
+<style>
+  td.acts { white-space:nowrap; }
+  td.acts a { margin-right:.6rem; }
+  td.acts a.del { color:var(--red); }
+</style>
+{% endblock %}
 {% block content %}
 <h1>Library register</h1>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
 <div class="stats">
   <div class="stat"><b>{{ totals.total_books }}</b>total books</div>
   <div class="stat"><b>{{ totals.current_books }}</b>in the library now</div>
@@ -14,16 +22,18 @@
 </div>
 {% endif %}
 <table>
-  <tr><th>Book ID</th><th>Name</th><th>Category</th><th>Author</th><th>Copy</th><th>Status</th><th>With</th><th>Due</th></tr>
+  <tr><th>Book ID</th><th>Name</th><th>Category</th><th>Author</th><th>Copy</th><th>Status</th><th>With</th><th>Due</th>{% if user.role == 'librarian' %}<th></th>{% endif %}</tr>
   {% for b in books %}
   <tr>
     <td><a href="/desk?book={{ b.book_id | urlencode }}#act" title="Open this book at the desk">{{ b.book_id }}</a></td><td>{{ b.name }}</td><td>{{ b.category }}</td><td>{{ b.author }}</td><td>{{ b.copy_number }}</td>
     <td class="status-{{ b.status }}">{{ b.status }}</td>
     <td>{% if b.student_name %}{{ b.student_name }} ({{ b.grade }}){% endif %}</td>
     <td>{{ b.due_date or '' }}</td>
+    {% if user.role == 'librarian' %}<td class="acts"><a href="/books/{{ b.book_id | urlencode }}/edit">Edit</a>
+      <a href="/books/{{ b.book_id | urlencode }}/delete" class="del">Delete</a></td>{% endif %}
   </tr>
   {% else %}
-  <tr><td colspan="8" class="muted">No books yet. Import the catalogue with <code>python -m library_agent import-books books.csv</code>.</td></tr>
+  <tr><td colspan="9" class="muted">No books yet. Import the catalogue with <code>python -m library_agent import-books books.csv</code>.</td></tr>
   {% endfor %}
 </table>
 {% endblock %}

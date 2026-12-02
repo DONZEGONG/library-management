@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Delete book{% endblock %}
+{% block content %}
+<h1>Delete {{ b.name }} ({{ b.book_id }})</h1>
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+{% if blocked %}
+<div class="alert" role="alert"><b>{{ blocked }}</b></div>
+<p><a href="/desk?book={{ b.book_id | urlencode }}#act">Open this book at the desk</a> &middot; <a href="/register">Back to the register</a></p>
+{% else %}
+<div class="card">
+  <p>{{ [b.category, b.author, ('copy ' ~ b.copy_number) if b.copy_number else ''] | select | join(' · ') }} &middot; {{ b.status }}</p>
+  <p>Deleting takes the book off the register and the desk. Its borrowing history stays in the reports and the
+    History page, and the deletion is written to the Activity log.</p>
+  <form method="post" action="/books/{{ b.book_id | urlencode }}/delete">
+    <label for="reason"><b>Why is it being deleted?</b> (required)</label>
+    <input id="reason" name="reason" required placeholder="e.g. entered twice, given away, worn out">
+    <p class="row"><button class="danger">Yes, delete {{ b.book_id }}</button> <a href="/register">Cancel</a></p>
+  </form>
+</div>
+{% endif %}
+{% endblock %}
