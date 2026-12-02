@@ -1,12 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Correction log{% endblock %}
+{% block head %}{% include "_log_acts.html" %}{% endblock %}
 {% block content %}
 <h1>Correction log</h1>
-<p class="muted">Read-only. Entries can be added but never edited or deleted.</p>
+<p class="muted">Only the librarian can edit or delete entries.</p>
 <table>
-  <tr><th>Date</th><th>Original AI decision</th><th>Human correction</th><th>Reason</th><th>By</th></tr>
+  <tr><th>Date</th><th>Original AI decision</th><th>Human correction</th><th>Reason</th><th>By</th>{% if user.role == 'librarian' %}<th></th>{% endif %}</tr>
   {% for r in rows %}
-  <tr><td>{{ r.date }}</td><td>{{ r.original_decision }}</td><td>{{ r.human_correction }}</td><td>{{ r.reason }}</td><td>{{ r.corrected_by }}</td></tr>
-  {% else %}<tr><td colspan="5" class="muted">No corrections yet.</td></tr>{% endfor %}
+  <tr><td>{{ r.date }}</td><td>{{ r.original_decision }}</td><td>{{ r.human_correction }}</td><td>{{ r.reason }}</td><td>{{ r.corrected_by }}{% if r.edited_by %} <span class="muted">(edited by {{ r.edited_by }})</span>{% endif %}</td>
+  {% if user.role == 'librarian' %}<td class="acts"><a href="/corrections/{{ r.correction_id }}/edit">Edit</a>
+    <form method="post" action="/corrections/{{ r.correction_id }}/delete" onsubmit="return confirm('Delete this entry?')"><button class="link del">Delete</button></form></td>{% endif %}</tr>
+  {% else %}<tr><td colspan="6" class="muted">No corrections yet.</td></tr>{% endfor %}
 </table>
 {% endblock %}

@@ -279,3 +279,44 @@ def test_restore_deleted_book(desk):
     desk.post("/login", data={"email": "mem@s.example"})
     assert desk.get("/books/deleted", follow_redirects=False).status_code in (303, 403)
     assert desk.post("/books/B-301/restore", follow_redirects=False).status_code in (303, 403)
+
+
+def test_librarian_edits_and_deletes_log_entries(desk, db_target):
+    from library_agent import states
+    c = connect(db_target)
+    states.log_correction(c, "AI said Lost", "Found on the shelf", "Mis-scan", "Lib Rarian")
+    c.commit()
+    c.close()
+    # Committee members can read the correction log but not change it.
+    r = desk.get("/corrections")
+    assert "Found on the shelf" in r.text and "/corrections/1/edit" not in r.text
+    assert desk.post("/corrections/1/delete", follow_redirects=False).status_code in (303, 403)
+
+    desk.get("/logout")
+    desk.post("/login", data={"email": "lib@s.example"})
+    desk.post("/books/B-301/edit", data={"name": "The Jungle Book", "author": "Kipling", "copy_number": "1"})
+    r = desk.get("/activity")
+    assert 'href="/activity/1/edit"' in r.text and 'action="/activity/1/delete"' in r.text
+
+    # Edit the activity entry: the page shows the new text and who edited it.
+    assert "B-301" in desk.get("/activity/1/edit").text
+    r = desk.post("/activity/1/edit", data={"details": "B-301 author fixed"})
+    assert "Entry #1 saved" in r.text and "B-301 author fixed" in r.text and "edited by Lib Rarian" in r.text
+    assert "No changes to entry #1" in desk.post("/activity/1/edit", data={"details": "B-301 author fixed"}).text
+    assert "be empty. Use Delete" in desk.post("/activity/1/edit", data={"details": "  "}).text
+
+    # Edit and delete the correction entry.
+    r = desk.post("/corrections/1/edit", data={"original_decision": "AI said Lost",
+                                               "human_correction": "Found in class 5", "reason": "Mis-scan"})
+    assert "Found in class 5" in r.text and "Found on the shelf" not in r.text
+    r = desk.post("/corrections/1/delete")
+    assert "Entry #1 deleted" in r.text and "Found in class 5" not in r.text and "No corrections yet" in r.text
+    assert desk.get("/corrections/1/edit").status_code == 404
+    r = desk.post("/activity/1/delete")
+    assert "Entry #1 deleted" in r.text and "Nothing recorded yet" in r.text
+
+    # The original rows are kept; the correction log is still locked.
+    c = connect(db_target)
+    assert c.execute("SELECT human_correction FROM correction_log").fetchone()[0] == "Found on the shelf"
+    assert c.execute("SELECT COUNT(*) FROM log_changes").fetchone()[0] == 4
+    c.close()
