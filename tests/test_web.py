@@ -257,3 +257,25 @@ def test_register_edit_and_delete_books(desk):
     assert "/books/B-301/edit" not in desk.get("/register").text
     assert desk.get("/books/B-301/edit").status_code == 404
     assert "DELETE_BOOK" in desk.get("/activity").text
+
+
+def test_restore_deleted_book(desk):
+    desk.get("/logout")
+    desk.post("/login", data={"email": "lib@s.example"})
+    assert "Deleted books (" not in desk.get("/register").text
+    desk.post("/books/B-301/delete", data={"reason": "Entered twice"})
+    r = desk.get("/register")
+    assert 'href="/books/deleted">Deleted books (1)' in r.text
+    r = desk.get("/books/deleted")
+    assert "B-301" in r.text and "Entered twice" in r.text and "Lib Rarian" in r.text
+    r = desk.post("/books/B-301/restore")
+    assert "B-301 (The Jungle Book) is back on the register as Available" in r.text
+    assert 'href="/books/B-301/edit"' in desk.get("/register").text
+    assert "No deleted books" in desk.get("/books/deleted").text
+    assert "not a deleted book" in desk.post("/books/B-301/restore").text
+    assert "RESTORE_BOOK" in desk.get("/activity").text
+    # Committee members can't see or use it.
+    desk.get("/logout")
+    desk.post("/login", data={"email": "mem@s.example"})
+    assert desk.get("/books/deleted", follow_redirects=False).status_code in (303, 403)
+    assert desk.post("/books/B-301/restore", follow_redirects=False).status_code in (303, 403)
